@@ -23,6 +23,8 @@ dependency-reduced-pom.xml
 # Sensitive config (real credentials — copy from *.template files)
 *-cloud.properties
 !*-cloud.properties.template
+/src/main/resources/serialization-cosmos-key.properties
+/src/main/resources/serialization-cosmos-entra.properties
 
 # Per-developer Maven CLI overrides (e.g., for testing a locally-built SDK).
 # See .mvn/maven.config.example for the template.
