@@ -8,9 +8,13 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.module.SimpleModule;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.multiclouddb.api.Capability;
 import com.multiclouddb.api.DocumentResult;
 import com.multiclouddb.api.MulticloudDbClient;
+import com.multiclouddb.api.MulticloudDbClientConfig;
 import com.multiclouddb.api.MulticloudDbClientFactory;
 import com.multiclouddb.api.MulticloudDbException;
 import com.multiclouddb.api.MulticloudDbKey;
@@ -19,6 +23,8 @@ import com.multiclouddb.api.QueryRequest;
 import com.multiclouddb.api.ResourceAddress;
 import com.multiclouddb.samples.ConfigLoader;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,9 +59,13 @@ public final class ComplexPojoSample {
             }
             """;
 
-    // Support Java dates as ISO strings and preserve decimals in untyped Maps.
+    // The SDK accepts only Integer/Long/Double numbers. Store arbitrary-precision
+    // POJO values as strings, without rounding; Jackson restores their declared types.
     static final ObjectMapper MAPPER = new ObjectMapper()
             .registerModule(new JavaTimeModule())
+            .registerModule(new SimpleModule()
+                    .addSerializer(BigInteger.class, ToStringSerializer.instance)
+                    .addSerializer(BigDecimal.class, ToStringSerializer.instance))
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 
@@ -75,23 +85,37 @@ public final class ComplexPojoSample {
     }
 
     void run(String[] args) throws Exception {
-        check(args.length == 1, "Usage: <cosmos|dynamo>");
+        String usage = "Usage: cosmos [key|entra] [--existing] | dynamo [--existing]";
+        check(args.length >= 1 && args.length <= 3, usage);
+        boolean existingResources = args[args.length - 1].equals("--existing");
+        int authArgs = args.length - (existingResources ? 1 : 0);
+        check(authArgs >= 1 && authArgs <= 2, usage);
         String provider = args[0];
-        check(provider.equals("cosmos") || provider.equals("dynamo"), "Usage: <cosmos|dynamo>");
+        check(provider.equals("cosmos") || provider.equals("dynamo"), usage);
+        check(authArgs == 1 || provider.equals("cosmos")
+                && (args[1].equals("key") || args[1].equals("entra")), usage);
+        boolean entra = authArgs == 2 && args[1].equals("entra");
 
         // Use the same properties loader as the other samples.
         ConfigLoader.AppConfig config = ConfigLoader.load("serialization-" + provider + "-cloud.properties");
-        checkRequiredProperties(config, provider);
+        MulticloudDbClientConfig sdkConfig = clientConfig(config, provider, entra);
         String runSuffix = UUID.randomUUID().toString();
-        String database = config.property("multiclouddb.database") + "-pojo-" + runSuffix;
+        String database = config.property("multiclouddb.database")
+                + (existingResources ? "" : "-pojo-" + runSuffix);
         String collection = config.property("multiclouddb.collection");
         String runId = config.property("multiclouddb.runPrefix") + "-" + runSuffix;
         ResourceAddress address = new ResourceAddress(database, collection);
 
         // Keep the exact resource names visible even if provisioning is interrupted.
         System.out.println("RESOURCE database=" + database + " collection=" + collection);
-        try (MulticloudDbClient client = MulticloudDbClientFactory.create(config.sdk())) {
-            exercise(client, address, runId);
+        System.out.println("RESOURCE mode=" + (existingResources
+                ? "existing (no provisioning or resource deletion)" : "new per-run resources"));
+        System.out.println("DOCUMENT partitionKey=" + runId + " ids=jackson-baseline,jackson-paid");
+        if (provider.equals("cosmos")) {
+            System.out.println("AUTH requested=" + (entra ? "entra (DefaultAzureCredential; account key excluded)" : "key"));
+        }
+        try (MulticloudDbClient client = MulticloudDbClientFactory.create(sdkConfig)) {
+            exercise(client, address, runId, existingResources);
         } catch (Exception | AssertionError failure) {
             // Report the generated resource names, never account credentials.
             System.err.println("Inspect this run's database=" + database + " collection=" + collection);
@@ -100,15 +124,23 @@ public final class ComplexPojoSample {
             throw failure;
         }
 
-        System.out.println("PASS: all checks and document cleanup completed; resource cleanup is a separate script");
+        System.out.println(existingResources
+                ? "PASS: all checks and owned-document cleanup completed; existing resources retained. Do not run resource cleanup."
+                : "PASS: all checks and document cleanup completed; resource cleanup is a separate script");
     }
 
-    void exercise(MulticloudDbClient client, ResourceAddress address, String runId) throws Exception {
-        // run() appends a UUID to the configured database prefix to isolate these test resources.
-        // Dynamo has no database resource: the database name is part of the physical table name.
-        client.ensureDatabase(address.database());
-        client.ensureContainer(address);
-        System.out.println("PASS initialize database and container/table");
+    void exercise(MulticloudDbClient client, ResourceAddress address, String runId, boolean existingResources) throws Exception {
+        check(client.capabilities().isSupported(Capability.PARTIAL_UPDATE),
+                "This sample requires the PARTIAL_UPDATE capability (Cosmos or Dynamo)");
+
+        // Existing fixtures must already have the required schema; never ensure or create them.
+        if (!existingResources) {
+            var databaseResponse = client.ensureDatabase(address.database());
+            System.out.println("DIAGNOSTICS ensureDatabase " + diagnosticsSummary(databaseResponse.diagnostics()));
+            var containerResponse = client.ensureContainer(address);
+            System.out.println("DIAGNOSTICS ensureContainer " + diagnosticsSummary(containerResponse.diagnostics()));
+            System.out.println("PASS initialize database and container/table");
+        }
 
         // One unique partition per run. Cleanup may delete only this exact, confirmed-created key.
         MulticloudDbKey key = MulticloudDbKey.of(runId, "jackson-baseline");
@@ -118,10 +150,11 @@ public final class ComplexPojoSample {
         Map<String, Object> document = MAPPER.convertValue(original, MAP_TYPE);
 
         // A failed/ambiguous create must not trigger deletion of a possibly pre-existing document.
-        client.create(address, key, document);
+        var createResponse = client.create(address, key, document);
 
         // Enter the cleanup scope only after create succeeds.
         try {
+            System.out.println("DIAGNOSTICS create baseline " + diagnosticsSummary(createResponse.diagnostics()));
             System.out.println("PASS create");
 
             // Same partition, different key and status: read and query must select the right order.
@@ -130,13 +163,17 @@ public final class ComplexPojoSample {
             paidOrder.setStatus(Order.Status.PAID);
             MulticloudDbKey paidKey = MulticloudDbKey.of(runId, "jackson-paid");
             Map<String, Object> paidDocument = MAPPER.convertValue(paidOrder, MAP_TYPE);
-            client.create(address, paidKey, paidDocument);
+            var paidCreateResponse = client.create(address, paidKey, paidDocument);
 
             try {
+                System.out.println("DIAGNOSTICS create PAID order " + diagnosticsSummary(paidCreateResponse.diagnostics()));
                 System.out.println("PASS create second order (PAID)");
 
                 // Both documents exist. This key selects only the first order, not the PAID order.
-                DocumentResult readResult = client.read(address, key);
+                var readResponse = client.read(address, key);
+                OperationDiagnostics readDiagnostics = readResponse.diagnostics();
+                System.out.println("DIAGNOSTICS read after create " + diagnosticsSummary(readDiagnostics));
+                DocumentResult readResult = readResponse.result();
                 check(readResult != null, "Document not found after create");
                 Map<String, Object> returned = readResult.document();
                 Map<String, Object> payload = payload(returned);
@@ -144,36 +181,59 @@ public final class ComplexPojoSample {
                 Order restored = MAPPER.convertValue(payload, Order.class);
                 checkEquals("restored POJO", original, restored);
 
-                // Modify the restored POJO directly, then map the complete object for update.
-                // update replaces the full document, so keep all the other fields.
+                // Serialize the modified POJO, but send only the fields we intend to change.
                 restored.setStatus(Order.Status.PAID);
                 restored.setRevision(2);
+                restored.setNote("Paid via POJO");
                 Map<String, Object> updatedDocument = MAPPER.convertValue(restored, MAP_TYPE);
-                client.update(address, key, updatedDocument);
+                Map<String, Object> pojoFields = Map.of(
+                        "status", updatedDocument.get("status"),
+                        "revision", updatedDocument.get("revision"),
+                        "note", updatedDocument.get("note"));
+                var updateResponse = client.update(address, key, pojoFields);
+                OperationDiagnostics updateDiagnostics = updateResponse.diagnostics();
+                System.out.println("DIAGNOSTICS partial update from POJO " + diagnosticsSummary(updateDiagnostics));
 
-                DocumentResult updateResult = client.read(address, key);
+                var updateReadResponse = client.read(address, key);
+                System.out.println("DIAGNOSTICS read after POJO update " + diagnosticsSummary(updateReadResponse.diagnostics()));
+                DocumentResult updateResult = updateReadResponse.result();
                 check(updateResult != null, "Document not found after POJO update");
                 Map<String, Object> afterUpdate = updateResult.document();
-                checkEquals("update vs modified POJO", updatedDocument, payload(afterUpdate));
+                checkEquals("partial update preserves omitted fields", updatedDocument, payload(afterUpdate));
                 Order restoredUpdate = MAPPER.convertValue(payload(afterUpdate), Order.class);
                 checkEquals("restored updated POJO", restored, restoredUpdate);
 
-                // Alternatively, edit the returned Map without converting it to a POJO.
-                // payload makes a mutable copy without provider metadata; all business fields remain.
-                Map<String, Object> editedMap = payload(afterUpdate);
-                editedMap.put("note", "Updated directly in the Map");
-                editedMap.put("revision", 3);
-                client.update(address, key, editedMap);
+                // A direct field Map needs no pre-read. Null is stored, not removed.
+                // The labels Map replaces that entire field, so its old region entry disappears.
+                Map<String, Object> mapFields = new LinkedHashMap<>();
+                mapFields.put("note", null);
+                mapFields.put("revision", 3);
+                mapFields.put("labels", Map.of("channel", "direct-map"));
+                mapFields.put("processingStage", "ready");
+                var mapUpdateResponse = client.update(address, key, mapFields);
+                System.out.println("DIAGNOSTICS partial update from Map " + diagnosticsSummary(mapUpdateResponse.diagnostics()));
 
-                DocumentResult mapUpdateResult = client.read(address, key);
+                var mapReadResponse = client.read(address, key);
+                System.out.println("DIAGNOSTICS read after Map update " + diagnosticsSummary(mapReadResponse.diagnostics()));
+                DocumentResult mapUpdateResult = mapReadResponse.result();
                 check(mapUpdateResult != null, "Document not found after Map update");
                 Map<String, Object> afterMapUpdate = mapUpdateResult.document();
-                checkEquals("update vs edited Map", editedMap, payload(afterMapUpdate));
+                // This merge builds only the expected readback; it is never sent as an update.
+                Map<String, Object> expectedMap = new LinkedHashMap<>(updatedDocument);
+                expectedMap.putAll(mapFields);
+                checkEquals("partial update stores null and replaces nested Map", expectedMap, payload(afterMapUpdate));
 
-                // Demonstrate upsert with a fresh order from the JSON input (status NEW, revision 4).
+                // Full create-or-replace uses upsert, not update (NEW, revision 4).
+                // The Map-only processingStage field is absent from this fresh Order and is removed.
                 Order fullOrder = createOrder(runId, 4);
                 Map<String, Object> fullDocument = MAPPER.convertValue(fullOrder, MAP_TYPE);
-                client.upsert(address, key, fullDocument);
+                var upsertResponse = client.upsert(address, key, fullDocument);
+                System.out.println("DIAGNOSTICS full upsert " + diagnosticsSummary(upsertResponse.diagnostics()));
+                var upsertReadResponse = client.read(address, key);
+                System.out.println("DIAGNOSTICS read after upsert " + diagnosticsSummary(upsertReadResponse.diagnostics()));
+                DocumentResult upsertResult = upsertReadResponse.result();
+                check(upsertResult != null, "Document not found after upsert");
+                checkEquals("upsert replaces the full document", fullDocument, payload(upsertResult.document()));
 
                 // Query PAID orders only: return the second order, not the NEW order.
                 List<Map<String, Object>> rows = new ArrayList<>();
@@ -187,7 +247,7 @@ public final class ComplexPojoSample {
                             .maxPageSize(2).continuationToken(token).build();
                     var page = client.query(address, request);
                     OperationDiagnostics diagnostics = page.diagnostics();
-                    System.out.println("QUERY page=" + (pages + 1) + " " + queryDiagnosticsSummary(diagnostics));
+                    System.out.println("DIAGNOSTICS query page=" + (pages + 1) + " " + diagnosticsSummary(diagnostics));
                     rows.addAll(page.items());
                     token = page.continuationToken();
                     check(++pages < 10 || token == null, "Query page budget exceeded");
@@ -200,11 +260,13 @@ public final class ComplexPojoSample {
                 checkEquals("restored query POJO", paidOrder, queried);
             } finally {
                 // This scope is entered only after the second create succeeds.
-                client.delete(address, paidKey);
+                var paidDeleteResponse = client.delete(address, paidKey);
+                System.out.println("DIAGNOSTICS delete PAID order " + diagnosticsSummary(paidDeleteResponse.diagnostics()));
             }
         } finally {
             // Delete our document even if a read, write or comparison fails.
-            client.delete(address, key);
+            var deleteResponse = client.delete(address, key);
+            System.out.println("DIAGNOSTICS delete baseline " + diagnosticsSummary(deleteResponse.diagnostics()));
         }
 
         System.out.println("PASS delete");
@@ -219,12 +281,37 @@ public final class ComplexPojoSample {
         return MAPPER.convertValue(input, Order.class);
     }
 
-    private static void checkRequiredProperties(ConfigLoader.AppConfig config, String provider) {
+    static MulticloudDbClientConfig clientConfig(ConfigLoader.AppConfig config, String provider, boolean entra) {
+        check(!entra || provider.equals("cosmos"), "Entra authentication is only available for Cosmos");
+        checkRequiredProperties(config, provider, entra);
+        MulticloudDbClientConfig sdk = config.sdk();
+        if (!entra) {
+            return sdk;
+        }
+
+        // Remove the key AFTER file/JVM overrides are merged; never mutate the user's config.
+        Map<String, String> connection = new LinkedHashMap<>(sdk.connection());
+        connection.remove("key");
+        return MulticloudDbClientConfig.builder()
+                .provider(sdk.provider())
+                .connection(connection)
+                .auth(sdk.auth())
+                .defaultOptions(sdk.defaultOptions())
+                .nativeDiagnosticsEnabled(sdk.nativeDiagnosticsEnabled())
+                .userAgentSuffix(sdk.userAgentSuffix())
+                .changeFeed(sdk.changeFeed())
+                .build();
+    }
+
+    private static void checkRequiredProperties(ConfigLoader.AppConfig config, String provider, boolean entra) {
         List<String> names = new ArrayList<>(List.of("multiclouddb.provider",
                 "multiclouddb.database", "multiclouddb.collection", "multiclouddb.runPrefix"));
         names.addAll(provider.equals("cosmos")
-                ? List.of("multiclouddb.connection.endpoint", "multiclouddb.connection.key")
+                ? List.of("multiclouddb.connection.endpoint")
                 : List.of("multiclouddb.connection.region"));
+        if (provider.equals("cosmos") && !entra) {
+            names.add("multiclouddb.connection.key");
+        }
 
         // Check presence only. The SDK/service owns format and naming rules.
         for (String name : names) {
@@ -249,8 +336,8 @@ public final class ComplexPojoSample {
         JsonNode expectedJson = MAPPER.valueToTree(expected);
         JsonNode actualJson = MAPPER.valueToTree(actual);
 
-        // Jackson compares structure, list order and null/missing fields. Compare numeric VALUES
-        // exactly across provider Number subclasses (125.50 == 125.5), without double coercion.
+        // Numeric provider types may differ (Integer vs Long); compare values without rounding.
+        // Arbitrary-precision values were explicitly mapped to strings and compare exactly as strings.
         return expectedJson.equals((left, right) ->
                 left.isNumber() && right.isNumber()
                         ? left.decimalValue().compareTo(right.decimalValue())
@@ -269,19 +356,25 @@ public final class ComplexPojoSample {
         }
     }
 
-    static String queryDiagnosticsSummary(OperationDiagnostics diagnostics) {
+    static String diagnosticsSummary(OperationDiagnostics diagnostics) {
         if (diagnostics == null) {
             return "diagnostics=<unavailable>";
         }
 
         // Show the public fields, not native diagnostics or token contents.
-        // requestCharge is Cosmos RU / Dynamo capacity; 0 may mean unavailable, not free.
+        var consumption = diagnostics.consumption();
         return "diagnostics{provider=" + (diagnostics.provider() == null ? null : diagnostics.provider().id())
                 + ", operation=" + safeIdentifier(diagnostics.operation())
+                + ", startTime=" + diagnostics.startTime()
+                + ", endTime=" + diagnostics.endTime()
                 + ", duration=" + diagnostics.duration()
+                + ", outcome=" + diagnostics.outcome()
                 + ", requestId=" + safeIdentifier(diagnostics.requestId())
                 + ", statusCode=" + diagnostics.statusCode()
-                + ", requestCharge=" + diagnostics.requestCharge()
+                + ", statusCodeDomain=" + diagnostics.statusCodeDomain()
+                + ", consumption=" + (consumption == null ? "<unavailable>"
+                        : consumption.amount() + " " + consumption.unit() + " coverage=" + consumption.coverage())
+                + ", legacyRequestCharge=" + diagnostics.requestCharge()
                 + ", itemCount=" + diagnostics.itemCount()
                 + ", etagPresent=" + (diagnostics.etag() != null)
                 + ", sessionTokenPresent=" + (diagnostics.sessionToken() != null) + "}";
@@ -298,6 +391,7 @@ public final class ComplexPojoSample {
         String detail = failure instanceof AssertionError ? failure.getMessage() : failure.getClass().getSimpleName();
         if (failure instanceof MulticloudDbException sdk) {
             detail += " category=" + sdk.error().category() + " statusCode=" + sdk.error().statusCode();
+            detail += " " + diagnosticsSummary(sdk.diagnostics());
         }
         return "FAIL " + detail + "; cleanup/client-close failures=" + failure.getSuppressed().length
                 + ". Inspect the printed document keys if writes were attempted. Native details suppressed.";

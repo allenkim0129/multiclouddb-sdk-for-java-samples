@@ -1,12 +1,16 @@
 # Complex POJO serialization: live accounts
 
-This is customer code for evaluating the **existing** Map-based public API in
-[microsoft/multiclouddb-sdk-for-java#122](https://github.com/microsoft/multiclouddb-sdk-for-java/pull/122).
-It does not change the SDK, promise a new numeric contract, or implement partial updates.
+This is customer code for the Map-based public API in
+[SDK main at `4f60e35`](https://github.com/microsoft/multiclouddb-sdk-for-java/commit/4f60e354b87d0dadb67f5eb27c577525d0e05572),
+pinned on 2026-12-08. It demonstrates the SDK's partial `update` on Cosmos/Dynamo
+and full create-or-replace via `upsert`; it does not implement its own update engine
+or promise a new numeric contract.
 Only synthetic orders are used. **The app is live-only and requires an explicit
 provider and configured test target. Running it performs real database operations
 without an additional confirmation flag. Building does not run the live app.**
-Startup creates a unique per-run database/container or table in the configured account.
+By default, startup creates a unique per-run database/container or table in the configured account.
+Use [`--existing`](#existing-fixture-no-provisioning) only with an explicitly approved,
+pre-created fixture to skip all provisioning and leave its resources intact.
 The Java sample removes its test documents; resource deletion is a **separate, manually
 invoked script**, not automatic on app/debugger exit. See [resource cleanup](#delete-this-runs-resources-separate-script).
 
@@ -26,14 +30,18 @@ The `public static void main(String[] args)` method is in
 Short walkthrough: configure your live test target, follow one original order into
 `MAPPER.convertValue`, and compare its returned Map and restored POJO to the
 original input. Follow `exercise` from top to bottom:
-`create`, `read`/restore, POJO-based `update`, direct Map `update`, full `upsert`,
+`create`, `read`/restore, selected POJO fields via partial `update`, direct field Map
+via partial `update`, full `upsert`/read,
 partition-scoped `query`/restore, and owned-key cleanup.
-There are no deliberate error probes or separate helper classes. Each query page
-prints its public SDK diagnostics without native details or token contents.
+There are no deliberate error probes or separate helper classes. Every completed
+SDK operation, including provisioning, cleanup and each query page, prints its
+public diagnostics without native details or token contents.
 `run` names the command argument `provider`; input creation, required-property checks
 and comparisons are methods in the same file.
 Jackson's tree comparison handles nested structure; a small numeric comparator
-accepts equal values across Java number types without rounding or tolerance.
+accepts equal values across provider integer types without rounding or tolerance.
+BigInteger/BigDecimal POJO values are explicitly stored as strings and compared
+as strings, preserving their digits and decimal scale.
 
 The intent is a small review surface for the team's typical application workflow,
 not a claim that review is complete, the API is approved for customer delivery,
@@ -58,8 +66,11 @@ an empty list, `long`, `BigInteger`, and `BigDecimal`. Baseline numeric values a
 `createOrder(runId, revision)` reads `ORDER_JSON`, sets the runtime run ID and
 revision, and converts it to `Order`. The source JSON makes the nested input
 easy to review; how a real application originally creates its POJO is not an SDK concern.
-There are no serializer interfaces/factories, scenario selectors, numeric-limit
-probes, or numeric string-workaround fields.
+There are no SDK serializer interfaces/factories, scenario selectors or numeric-limit
+probes. Two standard Jackson serializers on the visible mapper convert BigInteger
+and BigDecimal values to strings, including nested item prices. This is an explicit
+application storage choice required by the current SDK's narrower numeric inputs,
+not automatic SDK coercion or extra shadow fields.
 
 There is one hand-authored JSON input, not a separate expected-data file or
 duplicate constructor literals. The live sample compares returned Maps and POJOs
@@ -71,10 +82,9 @@ Install **JDK 17**, Maven 3.9+, and Git; set `JAVA_HOME` to that JDK and add the
 executables to `PATH`. Start in this sample repository's root. The build downloads
 dependencies, but needs no cloud credentials.
 
-The pinned PR head was checked on 2026-11-16: **open, unmerged**,
-`ef339fb6529a1b367987bff0b4884c4127708fd9`, from
-`allenkim0129/multiclouddb-sdk-for-java`, branch
-`allenkim0129-customer-serialization-squashed`. Moving PR heads are not followed.
+The pin is Microsoft SDK `main` as fetched on 2026-12-08:
+`4f60e354b87d0dadb67f5eb27c577525d0e05572`. Later main commits are not followed
+automatically. This is a source-built SNAPSHOT, not a released SDK.
 
 ```powershell
 java -version
@@ -82,9 +92,11 @@ mvn -version
 .\scripts\build-serialization-sample.ps1
 ```
 
-The script checks out that SHA beneath `.local/serialization-sdk`, refuses modified
+The script checks out that SHA beneath `.local/sdk-4f60e354b87d0dadb67f5eb27c577525d0e05572`, refuses modified
 or differently pinned source and local `.mvn/maven.config` overrides, and installs
-the SDK into **`.local/m2-ef339fb6529a1b367987bff0b4884c4127708fd9`**, not `~/.m2`.
+the SDK into **`.local/m2-4f60e354b87d0dadb67f5eb27c577525d0e05572`**, not `~/.m2`.
+Revision-specific directories leave any older SDK checkout/artifacts untouched;
+the Git clone enables long paths for Windows.
 It reads the actual versions from the pinned SDK POM:
 
 | Artifact | Actual version |
@@ -113,7 +125,7 @@ No SDK shading or relocation changes are made.
 For subsequent edits to **sample code only**, rebuild with the same isolated repository:
 
 ```powershell
-$sha = 'ef339fb6529a1b367987bff0b4884c4127708fd9'
+$sha = '4f60e354b87d0dadb67f5eb27c577525d0e05572'
 $repo = Join-Path $PWD ".local\m2-$sha"
 mvn "-Pserialization-pr" "-Dmaven.repo.local=$repo" clean package
 if ($LASTEXITCODE -ne 0) { throw 'Sample build failed' }
@@ -132,6 +144,10 @@ Jackson's checked `JsonProcessingException` and immediately rethrows it as
 `UncheckedIOException`, because the SDK's `Function`/`BiFunction` callbacks cannot
 declare checked exceptions. No error is swallowed or replaced with a default;
 the SDK's existing callback-error normalization still applies.
+**Change Feed and extended history are temporarily disabled on all providers in
+this pin.** These sources still compile, but the capability gates prevent feed
+execution and provisioning. Do not treat compilation or cursor serialization as
+evidence of working feed delivery.
 There are no alternate SDK source roots.
 The `serialization-pr` profile is active by default, includes all samples and uses
 `src/main/resources/serialization/logback.xml` as its root logging config
@@ -152,55 +168,77 @@ $LASTEXITCODE
 ```
 
 The app prints the generated `RESOURCE database=... collection=...` names before connecting,
-test `PASS` statements, per-page query diagnostics and errors. It does not dump POJOs,
+test `PASS` statements, per-operation `DIAGNOSTICS` lines and errors. It does not dump POJOs,
 Maps or runtime types. Inputs remain visible and editable in
 `Order.java` and the `ORDER_JSON` text block in `ComplexPojoSample.java`.
 There is no preview mode. Missing arguments fail with usage instead of connecting.
 Use the terminal build and run commands above; no repository-provided IDE launch
-configuration is required. Running the sample performs real resource provisioning
-and database operations. Let execution finish so `finally` can delete its documents;
-forcibly stopping the process can leave them behind. The generated database/table
-remains until you run the separate cleanup script below.
+configuration is required. Running the sample performs real database operations
+and, unless `--existing` is selected, resource provisioning.
+Let execution finish so `finally` can delete its documents;
+forcibly stopping the process can leave them behind. In default provisioning mode,
+the generated database/table remains until you run the separate cleanup script.
+Existing fixtures must be retained; never use resource cleanup for `--existing`.
 
 Personal VS Code F5 settings can be kept in `.vscode/`, which is Git-ignored.
 The build still generates `.local/serialization-maven-settings.xml` for optional
 local IDE imports using the pinned SDK profile and isolated Maven repository.
 Local launch configurations should run the terminal build script before launching
 the generated JAR; F5 starts the same live operations as the terminal command.
+If stepping into SDK sources, update personal `sourcePaths` to the new
+`.local/sdk-4f60e354b87d0dadb67f5eb27c577525d0e05572` checkout rather than the old pin.
 
 `ComplexPojoSample.java` configures one Jackson `ObjectMapper` at the top of the
-class: `JavaTimeModule` handles Java dates, ISO strings replace date timestamps,
-and untyped decimal values use `BigDecimal`. Null fields retain Jackson's default
+class: `JavaTimeModule` handles Java dates and ISO strings replace date timestamps.
+`USE_BIG_DECIMAL_FOR_FLOATS` preserves input JSON decimals while constructing the
+POJO; a `SimpleModule` uses Jackson's `ToStringSerializer` for BigInteger/BigDecimal
+when mapping that POJO to the SDK document. Null fields retain Jackson's default
 inclusion behavior. Mapping uses Jackson directly, beside the SDK calls:
 
 ```java
 Map<String, Object> document = MAPPER.convertValue(original, MAP_TYPE);
 client.create(address, key, document);
-// After reading and removing provider-owned fields:
+var readResponse = client.read(address, key);
+DocumentResult result = readResponse.result(); // null when the document is missing
+OperationDiagnostics diagnostics = readResponse.diagnostics();
+// After checking result and removing provider-owned fields:
 Order restored = MAPPER.convertValue(payload, Order.class);
 ```
 
 `MAP_TYPE` is a Jackson `TypeReference<Map<String, Object>>`, not an SDK type.
 There is no custom `Codec`, `toDocument`, or `fromDocument` layer.
 
-Comparisons remain strict: there is no blanket stringify/normalization,
-floating-point tolerance, or automatic fallback. The comparator accepts numerically equivalent
-Java number classes and decimal scale differences (`125.50` versus `125.5`); it
-does not guarantee decimal scale preservation. Missing keys differ from explicit nulls.
+The pinned SDK accepts only exact `Integer`, `Long` and bounded finite `Double`
+numeric document inputs. It rejects BigInteger/BigDecimal even when their values
+are small. Rather than silently narrowing them, this sample keeps the POJO types
+and stores `externalNumber`, `total`, and each `unitPrice` as strings (for example
+`"42"` and `"125.50"`). Jackson restores them to the declared numeric POJO types
+on read. The fixture's original decimal digits/scale survive this mapping.
+These persisted fields are **not native numbers**: numeric range queries,
+numeric sorting, arithmetic or aggregation require a separately designed
+representation, such as bounded integer minor units. The sample queries only status.
+
+Comparisons remain strict: there is no blanket stringify, floating-point tolerance
+or automatic fallback. The comparator accepts equivalent Integer/Long values;
+the explicitly serialized arbitrary-precision fields compare as exact strings.
+Missing keys differ from explicit nulls.
 
 ## Live prerequisites and safety
 
 **You choose the account, database prefix and collection name in properties.**
-The configured database name is now a **prefix**, never the actual target:
+In the default provisioning mode the configured database name is a **prefix**, not the actual target:
 each run uses `<configured-database>-pojo-<UUID>`. The same UUID makes its document
 partition unique. Cosmos gets a dedicated database containing the configured container;
 Dynamo gets the physical table `<configured-database>-pojo-<UUID>__<collection>`.
-The original configured database/table is not touched. Startup calls
+In that default mode the original configured database/table is not touched. Startup calls
 `client.ensureDatabase(address.database())` followed by `client.ensureContainer(address)`.
 Cosmos creates missing databases/containers; DynamoDB's database call is a no-op,
 and its container call creates `<database>__<collection>` with on-demand billing
 and waits for the table to become active. The SDK's ensure calls remain idempotent;
 UUID naming provides isolation, not a create-only ownership guarantee.
+
+With `--existing`, the configured database and collection instead identify the exact
+approved fixture; see the fixture contract below. No ensure calls run in that mode.
 
 Use disposable test accounts, not production data. **Java cleanup deletes only this run's
 documents.** Resources remain even after a successful run or failed initialization.
@@ -213,8 +251,8 @@ network timeouts can add latency/requests; this is not a hard monetary/time budg
 
 | Provider | Created schema | Java sample permissions |
 | --- | --- | --- |
-| Cosmos DB for NoSQL | Database + container, partition key path **`/partitionKey`**, normal `id` | Account key authorized for database/container creation and item CRUD/query; account metadata-write restrictions must permit provisioning |
-| DynamoDB | Physical table **`<generated-database>__<collection>`**, String hash key **`partitionKey`**, String range key **`sortKey`**, `PAY_PER_REQUEST` | `dynamodb:DescribeTable`, `CreateTable`, `PutItem`, `GetItem`, `DeleteItem`, and query permissions (`PartiQLSelect` for the translated query path) |
+| Cosmos DB for NoSQL | Database + container, partition key path **`/partitionKey`**, normal `id` | Default key mode: account key authorized for creation and item CRUD/query; account metadata-write restrictions must permit provisioning. Explicit Entra mode has a provisioning limitation; see [Entra selection](#cosmos-entra-selection-manual-validation) |
+| DynamoDB | Physical table **`<generated-database>__<collection>`**, String hash key **`partitionKey`**, String range key **`sortKey`**, `PAY_PER_REQUEST` | `dynamodb:DescribeTable`, `CreateTable`, `PutItem`, `UpdateItem`, `GetItem`, `DeleteItem`, and query permissions (`PartiQLSelect` for the translated query path) |
 
 Initialization errors propagate immediately, before document writes. Resource creation
 uses the pinned SDK's provider defaults; it does not create cloud accounts or configure
@@ -223,7 +261,7 @@ custom throughput, indexes or networking.
 The POJO sample uses the same **`ConfigLoader` and `.properties` format as the other
 samples**, with no separate settings class or `MCDB_*` environment mapping.
 Filled `src/main/resources/serialization-*-cloud.properties` files are gitignored
-and excluded from both builds' JARs. Put `src/main/resources` on the runtime
+and excluded from the packaged JAR. Put `src/main/resources` on the runtime
 classpath **after the JAR** to load these files without packaging secrets.
 Keeping the JAR first also preserves its safe logging configuration.
 On Windows separate classpath entries with `;`; on Linux/macOS use `:`.
@@ -242,6 +280,11 @@ script can accept them. Allow space in provider name limits for `-pojo-` plus th
 `multiclouddb.runPrefix` on every run; queries are partition-scoped to that unique run.
 
 ## Cosmos live (PowerShell)
+
+`cosmos` (or `cosmos key`) retains account-key authentication.
+`cosmos entra` explicitly selects the SDK's `DefaultAzureCredential` path; see
+[Entra selection](#cosmos-entra-selection-manual-validation) before attempting a run.
+This option does not change the sample's provisioning/cleanup behavior.
 
 To configure the target interactively, run in your current PowerShell terminal:
 
@@ -331,6 +374,129 @@ Remove any old `MCDB_COSMOS_KEY` environment value if you used the previous setu
 `Remove-Item Env:MCDB_COSMOS_KEY -ErrorAction SilentlyContinue`. This does not erase
 the primary key stored in either local config file.
 
+### Cosmos Entra selection (manual validation)
+
+**Prepare only until identity, account, permissions and resource scope have been
+approved.** This is not a read-only sign-in check: executing the sample
+attempts writes, queries and document deletes. Without `--existing` it also attempts
+`ensureDatabase`/`ensureContainer`.
+No live execution or identity selection is established by this sample change.
+
+Use the same properties format with endpoint, database name (prefix only without `--existing`), collection and
+run prefix. For a new Entra-only file omit `multiclouddb.connection.key`; the
+key-prompting configuration script above is for key authentication, not Entra.
+Keep configuration outside the JAR. Existing key files do not need to be edited:
+when `entra` is explicitly selected the sample copies the final merged SDK config
+and removes `connection.key`, including a key supplied by a JVM `-D` override.
+It does not blank a global system property or modify the file, original config,
+environment or other samples. The pinned SDK otherwise prefers any nonblank key.
+
+After separate live approval, the invocation shape is:
+
+```powershell
+$jar = 'target\multiclouddb-samples-1.0.0-SNAPSHOT-jar-with-dependencies.jar'
+$cp = "$jar;src\main\resources"
+java -cp $cp com.multiclouddb.samples.serialization.ComplexPojoSample cosmos entra --existing
+```
+
+In personal, Git-ignored F5 launch settings use args `"cosmos entra --existing"`
+with the approved fixture properties.
+Existing `"cosmos"` launches remain key-based; Dynamo arguments are unchanged.
+An unknown authentication mode or an authentication argument for Dynamo fails
+before configuration loading/client creation. The `AUTH requested=...` line shows
+the requested mode only, **not** proof that a credential was obtained or an
+authenticated principal was identified.
+
+`DefaultAzureCredential` chooses from its configured credential chain, which may
+include environment credentials, managed identity or a developer login such as
+Azure CLI. This sample does not force Azure CLI, choose a tenant/principal, print
+tokens, perform login or fall back to an account key. Agree the intended identity
+and ensure competing credential sources cannot select a different principal before
+running. Authentication and Cosmos authorization are separate.
+
+**Default provisioning remains a limitation for Entra validation.** Cosmos native
+data-plane RBAC does not authorize database/container creation through the data
+endpoint merely because item CRUD is allowed. Without `--existing`, this sample generates a fresh
+UUID database and calls ensure before item operations, so Entra execution can stop
+at provisioning even with valid credentials and item permissions. A successful
+sign-in does not establish that the full walkthrough can run. Use the explicitly
+selected existing-fixture mode below after a resource owner prepares and approves
+the fixture. There is no automatic mode switch or account-key fallback.
+No key retry, resource creation or live validation was performed for this change.
+
+### Existing fixture (no provisioning)
+
+Append `--existing` as the **last argument**:
+
+```text
+cosmos --existing
+cosmos key --existing
+cosmos entra --existing
+dynamo --existing
+```
+
+Without this flag the old per-run resource provisioning behavior is unchanged.
+With it, `multiclouddb.database` is the **exact existing database name**, not a
+prefix, and `multiclouddb.collection` is the exact existing container name.
+Supply them in the existing external properties file, or override only these
+non-secret fields explicitly (after separate authorization to run):
+
+```powershell
+java "-Dmulticlouddb.database=APPROVED_EXISTING_DATABASE" `
+     "-Dmulticlouddb.collection=APPROVED_EXISTING_CONTAINER" `
+     "-Dmulticlouddb.runPrefix=pojo-auth" `
+     -cp $cp com.multiclouddb.samples.serialization.ComplexPojoSample cosmos entra --existing
+```
+
+Connection endpoint/provider settings still come from the normal external config;
+Entra mode still removes any merged account key. This flag does not discover,
+create, repair or validate remote schema. A missing or incompatible fixture fails
+the normal data operation; there is no ensure/provisioning fallback.
+
+Fixture contract:
+
+- Use a resource-owner-approved **isolated test fixture**, not production/shared
+  business data. The fixture and authorization must exist before execution.
+- Cosmos requires an ordinary, single partition key at **`/partitionKey`** and
+  SDK-compatible `id` handling, with indexing that permits the status query.
+  Custom/nested/hierarchical partition keys are not supported by this walkthrough.
+- Dynamo uses an already-created table named **`<database>__<collection>`**,
+  with String `partitionKey` hash key and String `sortKey` range key.
+- Each run always generates a new UUID and appends it to `multiclouddb.runPrefix`.
+  This unique value is the document partition key and query scope. The two
+  document IDs/sort keys are `jackson-baseline` and `jackson-paid`; their full
+  identities are **UUID partition + ID**, not a globally fixed shared key.
+  The partition and both IDs are printed before any client/data operation.
+- Input remains the visible synthetic `ORDER_JSON`. No fixture files or existing
+  customer documents are read or imported as input. Reads, writes and query are
+  confined to the generated partition and the two sample keys.
+
+On the successful path: **2 creates + 4 reads + 2 partial updates + 1 upsert +
+1-10 query-page calls + 2 document deletes = 12-21 public data calls**.
+There are **zero ensure/database/container creation or resource-deletion calls**.
+Capability inspection is local; client setup, native SDK retries and metadata
+requests can add network requests, so these counts are not a native request/cost
+ceiling. Queries use page size 2 and a ten-page cap with no sample polling/retry.
+
+Cleanup deletes only keys whose create returned successfully in this invocation.
+If the first create fails/conflicts, nothing is deleted. If the second fails,
+only the first is deleted. After later failures, both confirmed-created keys are
+attempted in nested finally blocks. Ambiguous failed creates are never blindly
+deleted. Existing documents in other partitions are not selected for deletion.
+Concurrent modification of this run's exact keys is outside the ownership model:
+do not let other writers use the printed UUID partition.
+
+**Never run the resource cleanup script for an existing-fixture run**, even if
+the approved database name happens to match its UUID-name checks. The Java path
+does not invoke that script or delete resources; success explicitly says existing
+resources were retained. If interrupted, inspect only the printed partition/IDs
+and remove documents you can establish this invocation created, never the fixture.
+
+Identity selection, Cosmos data-plane RBAC, an approved fixture and permission for
+these bounded operations/document cleanup remain live-run prerequisites.
+This code path was checked offline only; its addition grants no cloud execution,
+resource creation, identity acquisition or permission-changing authorization.
+
 ## DynamoDB live (PowerShell)
 
 Copy the [Dynamo template](src/main/resources/serialization-dynamo-cloud.properties.template)
@@ -385,21 +551,36 @@ environment.
 ## Read results and clean up
 
 The sample calls the public SDK:
-**ensure database/container -> create two orders -> read one by key -> POJO update -> read -> Map update -> read -> upsert -> query one by status -> delete both documents**.
+**capability check -> ensure database/container (omitted with `--existing`) -> create two orders -> read one by key -> partial POJO-field update -> read -> partial Map update -> read -> full upsert -> read -> query one by status -> delete both documents**.
 It compares reads, queries and restored POJOs to the corresponding original inputs.
 Successful checks print `PASS`; document values are included only in mismatch errors.
 
-The sample calls `restored.setStatus(Order.Status.PAID)` and `restored.setRevision(2)`,
-then converts that complete POJO to a Map for `update()`. `Order` and its nested
-models are regular mutable POJOs with getters/setters, not records.
-**Current Cosmos/Dynamo update replaces the entire document**, not selected fields;
-the readback verifies that all other fields are preserved.
+The sample mutates the restored POJO's status to `PAID`, revision to `2`, and note
+to `"Paid via POJO"`, then serializes it. Only those three selected fields are sent
+to `update()`; the full mapped POJO is used to check the returned state, not as the
+update payload. `Order` and nested models remain mutable JavaBeans.
 
-The second update edits the returned Map directly, without restoring a POJO:
-`payload(afterUpdate)` copies the application fields into a mutable Map without
-provider metadata, then `put` changes `note` and revision to `3` before `update()`.
-Both approaches send the complete document and preserve unedited fields.
-The following upsert writes a fresh order from the JSON input (`NEW`, revision `4`).
+The second update builds a field Map directly: `note = null`, `revision = 3`,
+`labels = {"channel": "direct-map"}` and a Map-only `processingStage = "ready"`.
+This does not require a pre-read or restoring
+a POJO. Readback proves that the null is stored, the old `labels.region` is gone,
+and omitted top-level fields (including customer/items) survive. A local `putAll`
+constructs only the expected comparison value; it is never sent as a full update.
+
+**`update` is a shallow, atomic partial update, not full replacement or recursive
+merge.** Cosmos/Dynamo support it; Spanner does not. This sample checks
+`PARTIAL_UPDATE` before provisioning. Each call accepts 1-10 literal top-level
+field names; nested Maps/Lists replace the entire supplied field. Dots/slashes
+are not paths, null does not delete a field, reserved identity/metadata/TTL names
+cannot be updated, and TTL options are not supported. An absent key fails with
+`NOT_FOUND`; update does not create it. The SDK performs one native write with no
+pre-read/read-merge. Do not send an entire Order as a partial update.
+
+Full replacement is demonstrated separately by `upsert`, which creates or replaces
+using a fresh order from the JSON input (`NEW`, revision `4`), followed by an exact
+readback. The omitted Map-only `processingStage` field disappears, unlike omitted
+fields in a partial update. This is **not** an existing-document-only replacement: upsert can create
+a missing key.
 Point reads use the `jackson-baseline` key and return only that order even though
 both documents exist. The query stays in the same partition and sends
 `status = @status` with `status = PAID` to the SDK. It must return exactly the
@@ -408,6 +589,10 @@ is used.
 Known root provider fields (`id`, keys, Cosmos metadata) are excluded from
 POJO comparison; unexpected application fields still fail.
 
+Point reads unwrap `client.read(...).result()`: the response is non-null, but its
+result is null for a missing key. Calls keep their `OperationResponse` in visible
+locals for debugging and print its diagnostics immediately. Write results
+have no document body; verification uses a separate read.
 Point reads call `client.read()` once, without waiting or retrying. Missing or stale
 data fails the check immediately. The query block is directly in `exercise`, beside
 the other SDK operations: it builds the request, calls `client.query()`, prints
@@ -417,16 +602,59 @@ An unexpected operation error or failed comparison throws immediately.
 There is no failure accumulation or continuation after a mismatch.
 Cleanup is still attempted for a confirmed create.
 
-Each query page prints `QueryPage.diagnostics()`: provider, operation, duration,
-request ID, status code, request charge and item count. Missing diagnostics prints
-`diagnostics=<unavailable>`; optional fields are not fabricated. Request charge is
-provider-specific (Cosmos RU / Dynamo capacity), and `0.0` can mean unavailable
-or not opted-in rather than zero cost. Duration is the SDK-reported duration,
-not a separate benchmark.
+### Inspect the new diagnostics
 
-ETags and session tokens are shown only as `etagPresent`/`sessionTokenPresent`.
-Continuation tokens and native diagnostics are not printed. Request IDs and
-operation names are length-limited and restricted to identifier characters.
+The default walkthrough prints a `DIAGNOSTICS <step>` line after `ensureDatabase`,
+`ensureContainer`, both creates, every read/partial update, upsert, each query page
+and both cleanup deletes. The step label distinguishes repeated operations.
+Existing-fixture mode omits the two provisioning calls and their diagnostics.
+The SDK calls and response variables stay directly visible in `exercise`; only
+the safe output formatting is shared in `diagnosticsSummary`.
+
+```java
+var updateResponse = client.update(address, key, pojoFields);
+OperationDiagnostics updateDiagnostics = updateResponse.diagnostics();
+System.out.println("DIAGNOSTICS partial update from POJO " + diagnosticsSummary(updateDiagnostics));
+```
+
+In F5, inspect `readResponse`, `readDiagnostics`, `updateResponse`,
+`updateDiagnostics`, or the query's `diagnostics` local. Terminal and F5 use the
+same output; no native logging flag or extra database call is required.
+
+| Output field | What the SDK reports |
+| --- | --- |
+| `provider`, `operation` | Provider identity and operation name |
+| `startTime`, `endTime` | Wall-clock instants at the public SDK boundary; a system clock adjustment can make end precede start |
+| `duration` | Monotonic elapsed duration for the public call, not `endTime - startTime` or a separate sample benchmark |
+| `outcome` | Logical `SUCCESS`, `NOT_FOUND` for a missing read, or `FAILURE` for an exception |
+| `requestId` | Provider-supplied correlation ID when available; the formatter rejects unsafe identifier characters |
+| `statusCode`, `statusCodeDomain` | Native code together with its domain; HTTP and gRPC codes are not interchangeable. Null means unavailable, not an invented HTTP 200 |
+| `consumption` | Observed amount, unit (`COSMOS_REQUEST_UNIT` / `DYNAMODB_CAPACITY_UNIT`) and coverage (`COMPLETE` / `PARTIAL` / `UNKNOWN`) of the public call including retries |
+| `legacyRequestCharge` | Older compatibility accessor. Zero can mean unavailable; prefer `consumption` to distinguish missing data from measured zero |
+| `itemCount` | Returned query-page item count; zero for point operations does not mean the read missed or the write changed nothing |
+| `etagPresent`, `sessionTokenPresent` | Whether these values were returned; their raw contents are not printed |
+
+Missing diagnostics or consumption prints `<unavailable>`. Other optional values
+remain `null`; no values are fabricated. Consumption is resource usage, not money;
+`PARTIAL`/`UNKNOWN` coverage must not be interpreted as the total cost of retries.
+Management calls can have timing/outcome without native request IDs, status or
+consumption. Fields vary by provider and operation; the sample shows the actual
+available data rather than promising every field is populated.
+
+`OperationResponse` supplies diagnostics for point/management calls;
+`QueryPage.diagnostics()` supplies them for each page. An SDK exception exposes
+`MulticloudDbException.diagnostics()`, which the existing top-level failure
+formatter includes safely. No deliberate failing call is added. An actual missing
+read is printed with `NOT_FOUND` before the existing sample assertion stops the
+walkthrough.
+
+Do not print the entire diagnostics object: its `toString()` can include raw ETags.
+The sample never prints ETag/session/continuation-token contents, native diagnostics,
+provider-detail maps or raw exception messages/causes. No live diagnostics values
+are claimed by building the sample; run it only against your authorized test account
+to observe your provider's actual data.
+
+### Exit and document cleanup
 
 Exit **0** means all executed checks passed. Exit **1** means at least one operation,
 comparison, or cleanup failed. An exception or assertion failure stops the workflow's later
@@ -444,15 +672,18 @@ exception under normal Java `finally` semantics. The client is still closed by
 A conflict or otherwise
 unconfirmed create is never blindly deleted. Ambiguous writes, failed cleanup,
 Ctrl+C, process termination, or machine loss can leave data. On a caught workflow
-failure, the error output includes the generated database/collection, partition key and document keys
+failure, the error output includes the selected database/collection, partition key and document keys
 `jackson-baseline` and `jackson-paid`. In the portal/your own tooling inspect only
 those exact keys and delete documents you confirm belong to that run. If abrupt termination prevents
 that error output, establish ownership from the document's run ID and synthetic
 contents before deleting anything. Do not delete shared resources or delete by prefix.
-The separate script below can remove the entire disposable resource, including leftover
-documents, once you confirm it belongs to that run.
+For default provisioning runs only, the separate script below can remove the
+entire disposable resource, including leftover documents, once you confirm it
+belongs to that run. It must not be used for an existing fixture.
 
 ### Delete this run's resources (separate script)
+
+**Default provisioning runs only. Never use this for `--existing` fixtures.**
 
 The pinned public SDK has no database/container deletion API. Instead of adding native
 SDK calls to the Java walkthrough, use
@@ -503,15 +734,16 @@ without the run suffix are deliberately not accepted by this script.
 
 The workflow throws on an SDK error, mapping error or failed comparison.
 Only `main` replaces the failure with a sanitized exception for console output.
-For SDK failures it shows the category and nullable status code, not native
-messages, causes, provider details or diagnostics. Additional cleanup/client-close
+For SDK failures it shows the category, nullable status code and safe public
+diagnostics, not native messages, causes or provider details. Additional cleanup/client-close
 failures are reported by count; inspect only the printed run-specific resource and document keys.
 
 Sample assertion messages include the expected/actual synthetic values or the
 missing property's name, never a configured credential. There is no failure counter,
 catch-and-continue loop, or sample-level retry of writes, point reads or queries.
 Query pagination only fetches the next page; it does not poll for data.
-Error-contract and point-read metadata demonstrations are outside this POJO walkthrough.
+Deliberate error probes and full point-read document metadata demonstrations remain
+outside this POJO walkthrough.
 
 ## Existing apps: migration and manual verification
 
@@ -521,9 +753,10 @@ Its `Models -> TenantManager -> SDK Map -> JSON HTTP/UI` path and the
 [TODO app](src/main/java/com/multiclouddb/samples/todo/TodoApp.java) retain their
 existing main-method startup behavior.
 
-Direct migration corrections: Map readbacks remain application JSON, cursor JSON
+Direct migration corrections: reads and cursor lists unwrap `OperationResponse.result()`;
+Map readbacks remain application JSON, cursor JSON
 callbacks are customer-owned, `Models` no longer calls JsonNode the portable SDK
-format, and shipped Cosmos configs/templates no longer pass the PR-rejected
+format, and shipped Cosmos configs/templates no longer pass the SDK-rejected
 `connectionMode` setting. The profile now includes **only `static/**`** from the old
 resource tree, restoring both apps' HTML without packaging account configs.
 
@@ -573,31 +806,20 @@ scenario to review; compilation alone does not establish it works natively.
 Stop each foreground app with Ctrl+C. Do not use database/table-wide cleanup
 against live targets; dispose of only your dedicated local emulator when finished.
 
-Change Feed additionally needs a Streams-capable local Dynamo endpoint (not every
-DynamoDB Local setup exposes the required Streams API). If unavailable, record
-the smoke as **blocked**, not passed; do not silently switch to a live account:
-
-```powershell
-# Only for the disposable local endpoint. Enable existing sample logs for this local run.
-java "-Dmulticlouddb.config=change-feed-dynamo.properties" `
-    "-Dlogback.configurationFile=src/main/resources/logback.xml" `
-    -cp $cp com.multiclouddb.samples.changefeed.ChangeFeedSample
-```
-
-Check actual create/update/delete events and the token round-trip, not just exit
-or compile status. For Cosmos emulator use the corresponding `*-cosmos.properties`
-and your emulator truststore (`"-Djavax.net.ssl.trustStore=C:\path\to\truststore"`);
-feed smoke additionally requires an emulator version supporting AVAD. The native
-SDK helper may provision its test container. Extended retention needs a suitable
-live account and is intentionally not part of this offline/local verification.
+Change Feed smoke is **blocked by the pinned SDK's capability gates on every
+provider**, including emulators. The one-shot/watcher report that restriction
+before their native container provisioning; extended-retention configuration is
+rejected by the SDK. No live fallback or capability bypass is provided.
+The [feed guide](README-change-feed.md) retains historical setup information, not
+a runnable feed-validation procedure for this pin.
 
 ### Record friction, not automatic design decisions
 
 | Observation | Current sample/application approach | Team/SDK follow-up to evaluate (not implemented or approved) |
 | --- | --- | --- |
-| Mapping/date/null policy is customer boilerplate | Explicit Jackson settings and direct calls, one visible fixture and exact comparisons | Documentation/usability review; no automatic serializer redesign |
-| Cosmos/Dynamo `update` replaces; existing TODO edits and Risk alert acknowledgement merge client-side then upsert | Keep current business behavior and verify preserved fields | Concurrent lost-update risk remains. Any partial-update work would improve the existing update API; a separate API is not agreed |
-| Missing read is null; writes can throw | Read once and fail if absent or mismatched; propagate errors and display only category/status at the console boundary | Detailed error-contract evaluation is outside this simplified walkthrough; query diagnostics show only available public fields, with no new API or overhead claim |
+| Mapping/date/null/numeric policy is application-owned | Explicit Jackson settings, precision-preserving strings for BigInteger/BigDecimal, direct calls and exact comparisons | Stored string amounts are not native numbers; choose a different representation explicitly if numeric queries are needed |
+| Cosmos/Dynamo `update` is partial; existing TODO edits and Risk alert acknowledgement still merge client-side then upsert | POJO sample sends only intended fields and checks omitted fields, nested replacement and stored null; existing apps retain cross-provider behavior, including Spanner | Existing apps' read/merge/upsert lost-update risk remains; migrating their edit semantics is separate work |
+| Missing read has a null response result; writes can throw | Unwrap result, read once and fail if absent or mismatched; display category/status and safe exception diagnostics at the console boundary | All operation diagnostics show available public fields; native behavior still needs user-run verification |
 | Existing app HTTP error policies are simplistic | TODO retains its category-bearing 500 and Risk its generic 500; no redesign of all handlers | Existing handlers may echo exception messages, and do not surface diagnostics. Harden before customer deployment; do not treat legacy app logs/HTTP as sanitized |
 | Existing list methods consume one QueryPage; watcher/consumer failure policies are not a full resilient feed processor | Existing behavior retained; actual feed/thread behavior needs native verification | Review pagination, resumability, terminal cursors and error policy with realistic data |
 | Native configuration and resources matter after compile succeeds | Remove rejected transport config; include static assets without credentials | Run actual local/native smoke and Windows checks before declaring apps migration-complete |
@@ -607,7 +829,7 @@ live account and is intentionally not part of this offline/local verification.
 - Follow the visible JSON input into a POJO, through customer Map conversion and each public CRUD/query call, then compare the restored POJO with the original.
 - Review required setup/boilerplate and failure-path code in the three linked files; note unclear ownership or surprising defaults.
 - Inspect nested objects/lists/maps, enums, dates, and null versus missing. Numeric limits are outside this sample's scope; do not accept coercion as a hidden fix.
-- Confirm replacement `update` versus app-side read/merge/upsert, including concurrency limitations.
+- Confirm partial `update` versus full create-or-replace `upsert`, including shallow nested replacement, null storage and the existing apps' read/merge concurrency limitations.
 - Review missing/stale reads, immediate failure on errors, and exact-key cleanup.
 - Record provider/runtime, pinned SHA, exact input, observed behavior, current workaround, and a separate proposed follow-up. Human review, live/Windows verification and release approval remain open.
 

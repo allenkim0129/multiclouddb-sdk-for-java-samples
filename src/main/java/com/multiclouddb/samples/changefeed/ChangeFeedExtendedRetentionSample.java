@@ -282,7 +282,7 @@ public class ChangeFeedExtendedRetentionSample {
         System.out.println();
 
         System.out.println("--- listCursors (live tip) ---");
-        List<ChangeFeedCursor> cursors = client.listCursors(address);
+        List<ChangeFeedCursor> cursors = client.listCursors(address).result();
         System.out.println("  Discovered " + cursors.size() + " partition cursor(s)");
         if (cursors.isEmpty()) {
             System.err.println("  No partition cursors. Aborting sample.");

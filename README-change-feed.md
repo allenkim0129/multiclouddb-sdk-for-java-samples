@@ -1,11 +1,15 @@
 # Multicloud DB SDK — Change Feed Samples
 
-> **Serialization PR migration:** use the pinned build and
-> [manual feed smoke guide](README-serialization.md#existing-apps-migration-and-manual-verification).
-> Legacy snippets below target the published SDK. With the PR SDK, omit
-> `multiclouddb.connection.connectionMode` (now rejected); shipped examples already
-> omit it. Cursor serialization callbacks are application-owned, and offline cursor
-> checks do not prove native feed delivery or retention behavior.
+> **Current pin: Change Feed is disabled.** Microsoft SDK main `4f60e35`
+> (pinned 2026-12-08) temporarily disables Change Feed and extended history on every
+> provider, including local emulators. The samples compile against this pin,
+> but one-shot/watcher capability checks stop before feed provisioning and the
+> SDK rejects extended-retention configuration. Do not bypass these gates.
+> The support tables, setup instructions and captured outputs below describe
+> historical behavior, not current availability or a runnable smoke test.
+> Use the [pinned build guide](README-serialization.md#build-the-exact-sdk-and-sample-windows-powershell).
+> Cursor callbacks remain application-owned, and `listCursors(...).result()`
+> unwraps the current response API. Keep `connectionMode` omitted.
 
 Command-line samples that demonstrate the Multicloud DB SDK's **pull-mode
 change feed** on Azure Cosmos DB and Amazon DynamoDB.

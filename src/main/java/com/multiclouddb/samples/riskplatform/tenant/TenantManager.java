@@ -96,7 +96,7 @@ public class TenantManager {
     public JsonNode getTenant(String tenantId) {
         ResourceAddress addr = new ResourceAddress(ADMIN_DB, TENANTS_COLLECTION);
         MulticloudDbKey key = MulticloudDbKey.of(tenantId, tenantId);
-        DocumentResult result = client.read(addr, key);
+        DocumentResult result = client.read(addr, key).result();
         return result != null ? MAPPER.valueToTree(result.document()) : null;
     }
 
@@ -141,7 +141,7 @@ public class TenantManager {
      * Read a document from a tenant-scoped collection.
      */
     public JsonNode read(String tenantId, String collection, MulticloudDbKey key) {
-        DocumentResult result = client.read(addressFor(tenantId, collection), key);
+        DocumentResult result = client.read(addressFor(tenantId, collection), key).result();
         return result != null ? MAPPER.valueToTree(result.document()) : null;
     }
 

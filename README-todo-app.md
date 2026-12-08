@@ -1,11 +1,13 @@
 # Multicloud DB SDK — TODO Sample Application
 
-> **Serialization PR migration:** use the pinned build and
+> **SDK main migration:** use the pinned build and
 > [manual smoke guide](README-serialization.md#existing-apps-migration-and-manual-verification).
 > This branch no longer includes an older released-SDK build mode.
-> Legacy snippets below target the published SDK. With the PR SDK, omit
+> Legacy snippets below target the published SDK. With the pinned SDK, omit
 > `multiclouddb.connection.connectionMode` (now rejected); shipped examples already
-> omit it. The PR profile packages UI assets but not account configuration files.
+> omit it. The profile packages UI assets but not account configuration files.
+> Reads unwrap `OperationResponse.result()`. TODO edits still read/merge/upsert
+> for cross-provider behavior; see the POJO guide for Cosmos/Dynamo partial updates.
 
 A simple CRUD **web application** that demonstrates the Multicloud DB SDK's
 provider-portable API. The same Java code runs against **Azure Cosmos DB**,

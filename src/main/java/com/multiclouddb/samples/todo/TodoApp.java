@@ -82,13 +82,13 @@ public class TodoApp {
 
     public JsonNode getTodo(String id) {
         MulticloudDbKey key = MulticloudDbKey.of(id, id);
-        DocumentResult result = client.read(address, key);
+        DocumentResult result = client.read(address, key).result();
         return result != null ? MAPPER.valueToTree(result.document()) : null;
     }
 
     public JsonNode updateTodo(String id, JsonNode updates) {
         MulticloudDbKey key = MulticloudDbKey.of(id, id);
-        DocumentResult existing = client.read(address, key);
+        DocumentResult existing = client.read(address, key).result();
         if (existing == null) {
             return null;
         }

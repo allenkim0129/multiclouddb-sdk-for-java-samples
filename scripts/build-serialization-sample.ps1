@@ -5,8 +5,8 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
-$Sha = 'ef339fb6529a1b367987bff0b4884c4127708fd9'
-$Sdk = Join-Path $Root '.local/serialization-sdk'
+$Sha = '4f60e354b87d0dadb67f5eb27c577525d0e05572'
+$Sdk = Join-Path $Root ".local/sdk-$Sha"
 $Repo = Join-Path $Root ".local/m2-$Sha"
 $Upstream = 'https://github.com/microsoft/multiclouddb-sdk-for-java.git'
 
@@ -52,8 +52,8 @@ try {
     Invoke-Checked 'mvn' @('-version')
     New-Item -ItemType Directory -Force (Join-Path $Root '.local') | Out-Null
     if (-not (Test-Path $Sdk)) {
-        Invoke-Checked 'git' @('clone', '--no-checkout', $Upstream, $Sdk)
-        Invoke-Checked 'git' @('-C', $Sdk, 'fetch', $Upstream, 'refs/pull/122/head')
+        Invoke-Checked 'git' @('clone', '--config', 'core.longpaths=true', '--no-checkout', $Upstream, $Sdk)
+        Invoke-Checked 'git' @('-C', $Sdk, 'fetch', $Upstream, $Sha)
         Invoke-Checked 'git' @('-C', $Sdk, 'checkout', '--detach', $Sha)
     }
     $head = & git -C $Sdk rev-parse HEAD
@@ -89,7 +89,7 @@ try {
             'org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree',
             '-Dverbose', '-DoutputFile=target/serialization-dependencies.txt') + $versionArgs)
 
-    $evidence = @("SDK SHA: $head", 'Source: microsoft/multiclouddb-sdk-for-java PR 122',
+    $evidence = @("SDK SHA: $head", 'Source: microsoft/multiclouddb-sdk-for-java main (pinned 2026-12-08)',
         "Isolated Maven repository: $Repo", 'Artifact SHA256 hashes (built = installed = sample-resolved):')
     foreach ($module in $modules.Keys) {
         $version = $modules[$module]

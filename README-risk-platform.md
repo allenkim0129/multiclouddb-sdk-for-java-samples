@@ -1,11 +1,13 @@
 # Multicloud DB SDK — Multi-Tenant Risk Analysis Platform
 
-> **Serialization PR migration:** use the pinned build and
+> **SDK main migration:** use the pinned build and
 > [customer-scenario smoke guide](README-serialization.md#existing-apps-migration-and-manual-verification).
 > This branch no longer includes an older released-SDK build mode.
-> Legacy snippets below target the published SDK. With the PR SDK, omit
+> Legacy snippets below target the published SDK. With the pinned SDK, omit
 > `multiclouddb.connection.connectionMode` (now rejected); shipped examples already
-> omit it. The PR profile packages UI assets but not account configuration files.
+> omit it. The profile packages UI assets but not account configuration files.
+> Reads unwrap `OperationResponse.result()`. Alert acknowledgement still uses
+> read/merge/upsert; the POJO guide demonstrates the SDK's partial `update` contract.
 
 A professional-grade sample application built on the Multicloud DB SDK, demonstrating
 **database-per-tenant isolation** across Azure Cosmos DB and Amazon DynamoDB.

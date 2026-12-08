@@ -115,26 +115,22 @@ public class ChangeFeedSample {
         String collection = appConfig.property("multiclouddb.collection", DEFAULT_COLLECTION);
         ResourceAddress address = new ResourceAddress(database, collection);
 
-        // Emulator-only workaround: pre-provision AVAD container directly via
-        // the Cosmos SDK with a 10-min policy (emulator's hard ceiling). On a
-        // live Continuous-Backup account the SDK's portable ensureContainer()
-        // creates a plain container and AVAD is available automatically (see
-        // sample javadoc).
-        if (isCosmosEmulator) {
-            int throughputRU = parseThroughputRU(
-                    appConfig.property("multiclouddb.throughput", null));
-            ChangeFeedSampleSupport.provisionCosmosAvadContainer(
-                    appConfig, database, collection, throughputRU);
-        }
-
         try (MulticloudDbClient client = MulticloudDbClientFactory.create(appConfig.sdkWithoutExtendedRetention())) {
 
             // Bail out early if the active provider doesn't support change feed.
             CapabilitySet caps = client.capabilities();
             if (!caps.isSupported(Capability.CHANGE_FEED)) {
                 log.error("Change feed is not supported on {}.", provider.displayName());
-                log.error("Supported providers: Cosmos DB, DynamoDB. Set multiclouddb.provider accordingly.");
+                log.error("Change Feed is temporarily disabled in the pinned SDK on all providers.");
                 return;
+            }
+
+            // Provision the emulator's AVAD container only after the capability gate.
+            if (isCosmosEmulator) {
+                int throughputRU = parseThroughputRU(
+                        appConfig.property("multiclouddb.throughput", null));
+                ChangeFeedSampleSupport.provisionCosmosAvadContainer(
+                        appConfig, database, collection, throughputRU);
             }
 
             // === 1. Provision schema ===
@@ -156,7 +152,7 @@ public class ChangeFeedSample {
             // === 2. List cursors at the live tip ===
             // No events committed before this call will be surfaced.
             log.info("--- listCursors (live tip) ---");
-            List<ChangeFeedCursor> cursors = client.listCursors(address);
+            List<ChangeFeedCursor> cursors = client.listCursors(address).result();
             log.info("  Discovered {} partition cursor(s)", cursors.size());
             for (int i = 0; i < cursors.size(); i++) {
                 String token = cursors.get(i).toToken(value -> {
@@ -190,7 +186,7 @@ public class ChangeFeedSample {
 
             // === 5. Cursor-token round-trip: persist + resume ===
             log.info("--- Cursor token round-trip ---");
-            List<ChangeFeedCursor> tipCursors = client.listCursors(address);
+            List<ChangeFeedCursor> tipCursors = client.listCursors(address).result();
             if (tipCursors.isEmpty()) {
                 log.error("  No partition cursors returned; skipping token round-trip.");
             } else {

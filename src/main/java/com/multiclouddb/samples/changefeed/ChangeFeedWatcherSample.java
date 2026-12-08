@@ -122,13 +122,6 @@ public class ChangeFeedWatcherSample {
         log.info("Container    : {}/{}", database, collection);
         log.info("Poll interval: {} ms", pollIntervalMs);
 
-        if (isCosmosEmulator) {
-            int throughputRU = parseThroughputRU(
-                    appConfig.property("multiclouddb.throughput", null));
-            ChangeFeedSampleSupport.provisionCosmosAvadContainer(
-                    appConfig, database, collection, throughputRU);
-        }
-
         AtomicBoolean shutdown = new AtomicBoolean(false);
         AtomicLong totalEvents = new AtomicLong(0);
 
@@ -138,8 +131,16 @@ public class ChangeFeedWatcherSample {
             CapabilitySet caps = client.capabilities();
             if (!caps.isSupported(Capability.CHANGE_FEED)) {
                 log.error("Change feed is not supported on {}.", provider.displayName());
-                log.error("Supported providers: Cosmos DB, DynamoDB. Set multiclouddb.provider accordingly.");
+                log.error("Change Feed is temporarily disabled in the pinned SDK on all providers.");
                 return;
+            }
+
+            // Never provision a native feed container while the SDK capability is disabled.
+            if (isCosmosEmulator) {
+                int throughputRU = parseThroughputRU(
+                        appConfig.property("multiclouddb.throughput", null));
+                ChangeFeedSampleSupport.provisionCosmosAvadContainer(
+                        appConfig, database, collection, throughputRU);
             }
 
             log.info("--- Provisioning '{}/{}' ---", database, collection);
@@ -155,7 +156,7 @@ public class ChangeFeedWatcherSample {
 
             // Discover one cursor per feed range, positioned at the live tip.
             // Anything written BEFORE this call will not be surfaced.
-            List<ChangeFeedCursor> cursors = new ArrayList<>(client.listCursors(address));
+            List<ChangeFeedCursor> cursors = new ArrayList<>(client.listCursors(address).result());
             log.info("Discovered {} partition cursor(s) at the live tip.", cursors.size());
             for (int i = 0; i < cursors.size(); i++) {
                 String token = cursors.get(i).toToken(value -> {

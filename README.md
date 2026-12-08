@@ -6,7 +6,7 @@ Each sample runs against **Azure Cosmos DB**, **Amazon DynamoDB**, or **Google C
 | Sample | Description | Port | Guide |
 |--------|-------------|------|-------|
 | **Portable CRUD + Query** | Minimal end-to-end CRUD and query sample | — | [below](#portable-crud--query-sample) |
-| **Complex POJO serialization** | Direct Jackson mapping, visible inputs, live-only Cosmos/Dynamo CRUD + query against pinned SDK PR | — | [README-serialization.md](README-serialization.md) |
+| **Complex POJO serialization** | Direct Jackson mapping, partial updates, full upsert, and live-only Cosmos/Dynamo queries against pinned SDK main | — | [README-serialization.md](README-serialization.md) |
 | **Change Feed (one-shot)** | Writer + consumer demo showing CREATE / UPDATE / DELETE events | — | [below](#change-feed-samples) |
 | **Change Feed Watcher** | Long-running consumer that prints events as you add/edit/delete items in the portal | — | [below](#change-feed-samples) |
 | **Risk Analysis Platform** | Multi-tenant portfolio risk analytics with executive dashboard | `8090` | [README-risk-platform.md](README-risk-platform.md) |
@@ -33,7 +33,7 @@ and all samples using the [pinned build procedure](README-serialization.md#build
 ```
 
 For subsequent Maven commands in this guide, use
-`"-Dmaven.repo.local=$PWD/.local/m2-ef339fb6529a1b367987bff0b4884c4127708fd9"`
+`"-Dmaven.repo.local=$PWD/.local/m2-4f60e354b87d0dadb67f5eb27c577525d0e05572"`
 to select the installed artifacts. Account configuration remains external to the
 JAR; use the JAR-plus-resources classpath shown in the pinned guide.
 
@@ -129,12 +129,11 @@ mvn exec:java -Dexec.mainClass=com.multiclouddb.samples.todo.TodoApp \
 
 ### Change Feed Samples
 
-> ℹ️ **Provider support:** The one-shot (`ChangeFeedSample`) and continuous
-> (`ChangeFeedWatcherSample`) change-feed samples run on **Azure Cosmos DB**
-> and **Amazon DynamoDB** (SDK `0.1.0-beta.2`). Spanner does not yet implement
-> change feed — running these samples against Spanner exits with an error.
-> Extended retention (`ChangeFeedExtendedRetentionSample`) remains **Cosmos-only**
-> because DynamoDB Streams are fixed at 24h.
+> **Disabled in the current pin:** SDK main `4f60e35` temporarily disables Change
+> Feed and extended history on **all providers**. These sources compile but the
+> capability gates stop execution before feed provisioning. The setup commands
+> and output below are historical reference, not runnable validation for this pin.
+> See [SDK re-enablement tracking](https://github.com/microsoft/multiclouddb-sdk-for-java/issues/145).
 
 Three samples demonstrate the SDK's pull-mode change feed. They use the dedicated database
 `multiclouddb-sdk-for-java-changefeed` and container `change-feed-demo` (see
@@ -430,11 +429,16 @@ multiclouddb-samples/
 
 ## SDK Version
 
-This branch targets SDK commit `ef339fb6529a1b367987bff0b4884c4127708fd9`:
+This branch targets Microsoft SDK main commit `4f60e354b87d0dadb67f5eb27c577525d0e05572`
+(pinned 2026-12-08):
 API/Cosmos/Dynamo `0.1.0-beta.2-SNAPSHOT` and Spanner `0.1.0-beta.1-SNAPSHOT`.
 The [build script](scripts/build-serialization-sample.ps1) installs these artifacts
 into an isolated repository. The change-feed samples use application JSON callbacks
 and no longer include a helper for older released cursor signatures.
+Reads and cursor discovery now return `OperationResponse`; use `.result()` for
+the payload and `.diagnostics()` for operation details. The POJO sample demonstrates
+Cosmos/Dynamo partial `update` (omitted fields preserved, nested values replaced)
+and full create-or-replace `upsert`. Change Feed is disabled in this pin.
 
 ### Upgrading
 

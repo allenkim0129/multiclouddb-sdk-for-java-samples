@@ -76,7 +76,7 @@ public class PortableCrudQuerySample {
             // === 2. READ: Retrieve a document ===
             System.out.println("--- READ: Retrieve document ---");
             MulticloudDbKey getKey = MulticloudDbKey.of("sample-1", "sample-1");
-            DocumentResult readResult = client.read(address, getKey);
+            DocumentResult readResult = client.read(address, getKey).result();
             if (readResult != null) {
                 System.out.println("  Retrieved: " + MAPPER.writerWithDefaultPrettyPrinter()
                         .writeValueAsString(readResult.document()));
