@@ -33,7 +33,7 @@ and all samples using the [pinned build procedure](README-serialization.md#build
 ```
 
 For subsequent Maven commands in this guide, use
-`"-Dmaven.repo.local=$PWD/.local/m2-e8d16082f4551e2b3b044921ec7f2b8ee494eb02"`
+`"-Dmaven.repo.local=$PWD/.local/m2-1f522d3e30425db8db4d52fb391a18f9badceab6"`
 to select the installed artifacts. Account configuration remains external to the
 JAR; use the JAR-plus-resources classpath shown in the pinned guide.
 
@@ -136,7 +136,7 @@ mvn exec:java -Dexec.mainClass=com.multiclouddb.samples.todo.TodoApp \
 
 ### Change Feed Samples
 
-> **Disabled in the current pin:** SDK main `e8d1608` temporarily disables Change
+> **Disabled in the current pin:** SDK main `1f522d3` temporarily disables Change
 > Feed and extended history on **all providers**. These sources compile but the
 > capability gates stop execution before feed operations. No sample provisions resources.
 > The setup commands
@@ -435,8 +435,8 @@ multiclouddb-samples/
 
 ## SDK Version
 
-This branch targets Microsoft SDK main commit `e8d16082f4551e2b3b044921ec7f2b8ee494eb02`
-(pinned 2026-12-08):
+This branch targets Microsoft SDK main commit `1f522d3e30425db8db4d52fb391a18f9badceab6`
+(pinned 2026-12-09), including query responses as `OperationResponse<QueryPage>`:
 API/Cosmos/Dynamo `0.1.0-beta.2-SNAPSHOT` and Spanner `0.1.0-beta.1-SNAPSHOT`.
 The [build script](scripts/build-serialization-sample.ps1) installs these artifacts
 into an isolated repository. The change-feed samples use application JSON callbacks

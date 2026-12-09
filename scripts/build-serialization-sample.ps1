@@ -5,7 +5,7 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
-$Sha = 'e8d16082f4551e2b3b044921ec7f2b8ee494eb02'
+$Sha = '1f522d3e30425db8db4d52fb391a18f9badceab6'
 $Sdk = Join-Path $Root ".local/sdk-$Sha"
 $Repo = Join-Path $Root ".local/m2-$Sha"
 $Upstream = 'https://github.com/microsoft/multiclouddb-sdk-for-java.git'
@@ -89,7 +89,7 @@ try {
             'org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree',
             '-Dverbose', '-DoutputFile=target/serialization-dependencies.txt') + $versionArgs)
 
-    $evidence = @("SDK SHA: $head", 'Source: microsoft/multiclouddb-sdk-for-java main (pinned 2026-12-08)',
+    $evidence = @("SDK SHA: $head", 'Source: microsoft/multiclouddb-sdk-for-java main (pinned 2026-12-09)',
         "Isolated Maven repository: $Repo", 'Artifact SHA256 hashes (built = installed = sample-resolved):')
     foreach ($module in $modules.Keys) {
         $version = $modules[$module]

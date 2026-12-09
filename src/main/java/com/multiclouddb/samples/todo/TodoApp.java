@@ -111,7 +111,7 @@ public class TodoApp {
                 .build();
 
         ArrayNode result = MAPPER.createArrayNode();
-        QueryPage page = client.query(address, query);
+        QueryPage page = client.query(address, query).result();
         for (Map<String, Object> item : page.items()) {
             result.add(MAPPER.valueToTree(item));
         }

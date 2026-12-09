@@ -1,7 +1,7 @@
 # Multicloud DB SDK — Change Feed Samples
 
-> **Current pin: Change Feed is disabled.** Microsoft SDK main `e8d1608`
-> (pinned 2026-12-08) temporarily disables Change Feed and extended history on every
+> **Current pin: Change Feed is disabled.** Microsoft SDK main `1f522d3`
+> (pinned 2026-12-09) temporarily disables Change Feed and extended history on every
 > provider, including local emulators. The samples compile against this pin,
 > but one-shot/watcher capability checks stop before feed operations and the
 > SDK rejects extended-retention configuration. Do not bypass these gates.

@@ -1,8 +1,8 @@
 # Complex POJO serialization: live accounts
 
 This is customer code for the Map-based public API in
-[SDK main at `e8d1608`](https://github.com/microsoft/multiclouddb-sdk-for-java/commit/e8d16082f4551e2b3b044921ec7f2b8ee494eb02),
-pinned on 2026-12-08. It demonstrates the SDK's partial `update` on Cosmos/Dynamo
+[SDK main at `1f522d3`](https://github.com/microsoft/multiclouddb-sdk-for-java/commit/1f522d3e30425db8db4d52fb391a18f9badceab6),
+pinned on 2026-12-09. It demonstrates the SDK's partial `update` on Cosmos/Dynamo
 and full create-or-replace via `upsert`; it does not implement its own update engine
 or promise a new numeric contract.
 Only synthetic orders are used. **The app is live-only and requires an explicit
@@ -88,8 +88,8 @@ Install **JDK 17**, Maven 3.9+, and Git; set `JAVA_HOME` to that JDK and add the
 executables to `PATH`. Start in this sample repository's root. The build downloads
 dependencies, but needs no cloud credentials.
 
-The pin is Microsoft SDK `main` as fetched on 2026-12-08:
-`e8d16082f4551e2b3b044921ec7f2b8ee494eb02`. Later main commits are not followed
+The pin is Microsoft SDK `main` as fetched on 2026-12-09:
+`1f522d3e30425db8db4d52fb391a18f9badceab6`. Later main commits are not followed
 automatically. This is a source-built SNAPSHOT, not a released SDK.
 
 ```powershell
@@ -98,9 +98,9 @@ mvn -version
 .\scripts\build-serialization-sample.ps1
 ```
 
-The script checks out that SHA beneath `.local/sdk-e8d16082f4551e2b3b044921ec7f2b8ee494eb02`, refuses modified
+The script checks out that SHA beneath `.local/sdk-1f522d3e30425db8db4d52fb391a18f9badceab6`, refuses modified
 or differently pinned source and local `.mvn/maven.config` overrides, and installs
-the SDK into **`.local/m2-e8d16082f4551e2b3b044921ec7f2b8ee494eb02`**, not `~/.m2`.
+the SDK into **`.local/m2-1f522d3e30425db8db4d52fb391a18f9badceab6`**, not `~/.m2`.
 Revision-specific directories leave any older SDK checkout/artifacts untouched;
 the Git clone enables long paths for Windows.
 It reads the actual versions from the pinned SDK POM:
@@ -132,7 +132,7 @@ No SDK shading or relocation changes are made.
 For subsequent edits to **sample code only**, rebuild with the same isolated repository:
 
 ```powershell
-$sha = 'e8d16082f4551e2b3b044921ec7f2b8ee494eb02'
+$sha = '1f522d3e30425db8db4d52fb391a18f9badceab6'
 $repo = Join-Path $PWD ".local\m2-$sha"
 mvn "-Pserialization-pr" "-Dmaven.repo.local=$repo" clean package
 if ($LASTEXITCODE -ne 0) { throw 'Sample build failed' }
@@ -192,7 +192,7 @@ local IDE imports using the pinned SDK profile and isolated Maven repository.
 Local launch configurations should run the terminal build script before launching
 the generated JAR; F5 starts the same live operations as the terminal command.
 If stepping into SDK sources, update personal `sourcePaths` to the new
-`.local/sdk-e8d16082f4551e2b3b044921ec7f2b8ee494eb02` checkout rather than the old pin.
+`.local/sdk-1f522d3e30425db8db4d52fb391a18f9badceab6` checkout rather than the old pin.
 
 `ComplexPojoSample.java` configures one Jackson `ObjectMapper` at the top of the
 class: `JavaTimeModule` handles Java dates and ISO strings replace date timestamps.
@@ -594,15 +594,17 @@ locals for debugging and print its diagnostics immediately. Write results
 have no document body; verification uses a separate read.
 Point reads call `client.read()` once, without waiting or retrying. Missing or stale
 data fails the check immediately. The query block is directly in `exercise`, beside
-the other SDK operations: it builds the request, calls `client.query()`, prints
-diagnostics and follows continuation tokens up to ten pages without waiting or retrying.
+the other SDK operations: it builds the request, calls `client.query()` once,
+unwraps `response.result()`, prints `response.diagnostics()` and follows continuation
+tokens up to ten pages without waiting or retrying.
 `maxPageSize(2)` requests at most two results per page; **no `limit(2)` is set**,
 because that would cap total query results rather than demonstrate pagination.
 Do not assume exactly two pages. A short or empty page with a continuation token
 still requires the next call; only a null token ends iteration.
 Each `QUERY` line shows the page number, item count, known synthetic business
 order IDs, `nextTokenPresent`, and cumulative `totalMatched`. It never prints the token
-or full native payload. In the debugger, inspect the explicitly typed `QueryPage page`,
+or full native payload. In the debugger, inspect the explicitly typed
+`OperationResponse<QueryPage> response`, `QueryPage page`,
 `pageItems`, `pageOrderIds`, `matchedOrderIds`, `expectedMatchingOrders` and `totalMatched`.
 The final line reports four matches and two excluded documents only after set validation.
 Missing results after token exhaustion fail that validation.
@@ -623,10 +625,15 @@ the safe output formatting is shared in `diagnosticsSummary`.
 OperationResponse<Void> updateResponse = client.update(address, key, pojoFields);
 OperationDiagnostics updateDiagnostics = updateResponse.diagnostics();
 System.out.println("DIAGNOSTICS partial update from POJO " + diagnosticsSummary(updateDiagnostics));
+
+OperationResponse<QueryPage> response = client.query(address, request);
+QueryPage page = response.result();
+OperationDiagnostics diagnostics = response.diagnostics();
+System.out.println("DIAGNOSTICS query page=" + (pages + 1) + " " + diagnosticsSummary(diagnostics));
 ```
 
 In F5, inspect `readResponse`, `readDiagnostics`, `updateResponse`,
-`updateDiagnostics`, or the query's `diagnostics` local. Terminal and F5 use the
+`updateDiagnostics`, or the query's `response`, `page` and `diagnostics` locals. Terminal and F5 use the
 same output; no native logging flag or extra database call is required.
 
 | Output field | What the SDK reports |
@@ -648,8 +655,9 @@ remain `null`; no values are fabricated. Consumption is resource usage, not mone
 Fields vary by provider and operation; the sample shows the actual
 available data rather than promising every field is populated.
 
-`OperationResponse` supplies diagnostics for point calls;
-`QueryPage.diagnostics()` supplies them for each page. An SDK exception exposes
+`OperationResponse` supplies diagnostics for point and query calls.
+`QueryPage` contains only items and continuation state; it has no diagnostics accessor.
+An SDK exception exposes
 `MulticloudDbException.diagnostics()`, which the existing top-level failure
 formatter includes safely. No deliberate failing call is added. An actual missing
 read is printed with `NOT_FOUND` before the existing sample assertion stops the

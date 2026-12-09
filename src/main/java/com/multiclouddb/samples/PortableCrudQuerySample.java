@@ -101,7 +101,7 @@ public class PortableCrudQuerySample {
             QueryRequest fullScan = QueryRequest.builder()
                     .maxPageSize(2)
                     .build();
-            QueryPage page = client.query(address, fullScan);
+            QueryPage page = client.query(address, fullScan).result();
             System.out.println("    Page 1: " + page.items().size() + " items, hasMore=" + (page.continuationToken() != null));
 
             // 4b. Portable filter: status = @status
@@ -111,7 +111,7 @@ public class PortableCrudQuerySample {
                     .parameters(Map.of("status", "active"))
                     .maxPageSize(50)
                     .build();
-            QueryPage activePage = client.query(address, statusQuery);
+            QueryPage activePage = client.query(address, statusQuery).result();
             System.out.println("    Found " + activePage.items().size() + " active items");
 
             // 4c. Portable filter with function: starts_with(title, @prefix)
@@ -121,7 +121,7 @@ public class PortableCrudQuerySample {
                     .parameters(Map.of("prefix", "Task"))
                     .maxPageSize(50)
                     .build();
-            QueryPage prefixPage = client.query(address, prefixQuery);
+            QueryPage prefixPage = client.query(address, prefixQuery).result();
             System.out.println("    Found " + prefixPage.items().size() + " items starting with 'Task'");
 
             // 4d. Combined filter
@@ -131,7 +131,7 @@ public class PortableCrudQuerySample {
                     .parameters(Map.of("status", "active", "minP", 1))
                     .maxPageSize(50)
                     .build();
-            QueryPage combinedPage = client.query(address, combinedQuery);
+            QueryPage combinedPage = client.query(address, combinedQuery).result();
             System.out.println("    Found " + combinedPage.items().size() + " active items with priority > 1");
             System.out.println();
 
@@ -160,7 +160,7 @@ public class PortableCrudQuerySample {
                         .nativeExpression(nativeExpr)
                         .maxPageSize(50)
                         .build();
-                QueryPage nativePage = client.query(address, nativeQuery);
+                QueryPage nativePage = client.query(address, nativeQuery).result();
                 System.out
                         .println("  Native query returned " + nativePage.items().size() + " items with priority >= 3");
             }

@@ -73,7 +73,7 @@ public class TenantManager {
     public List<JsonNode> listTenants() {
         ResourceAddress addr = new ResourceAddress(ADMIN_DB, TENANTS_COLLECTION);
         QueryRequest query = QueryRequest.builder().maxPageSize(100).build();
-        QueryPage page = client.query(addr, query);
+        QueryPage page = client.query(addr, query).result();
         List<JsonNode> tenants = new ArrayList<>();
         for (Map<String, Object> item : page.items()) {
             tenants.add(MAPPER.valueToTree(item));
@@ -157,7 +157,7 @@ public class TenantManager {
      */
     public List<JsonNode> query(String tenantId, String collection, QueryRequest request) {
         ResourceAddress addr = addressFor(tenantId, collection);
-        QueryPage page = client.query(addr, request);
+        QueryPage page = client.query(addr, request).result();
         List<JsonNode> results = new ArrayList<>();
         for (Map<String, Object> item : page.items()) {
             results.add(MAPPER.valueToTree(item));

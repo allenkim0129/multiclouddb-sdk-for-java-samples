@@ -256,8 +256,9 @@ public final class ComplexPojoSample {
                 QueryRequest request = QueryRequest.builder().partitionKey(runId)
                         .expression("status = @status").parameters(Map.of("status", "PAID"))
                         .maxPageSize(2).continuationToken(token).build();
-                QueryPage page = client.query(address, request);
-                OperationDiagnostics diagnostics = page.diagnostics();
+                OperationResponse<QueryPage> response = client.query(address, request);
+                QueryPage page = response.result();
+                OperationDiagnostics diagnostics = response.diagnostics();
                 System.out.println("DIAGNOSTICS query page=" + (pages + 1) + " " + diagnosticsSummary(diagnostics));
                 List<Map<String, Object>> pageItems = page.items();
                 List<String> pageOrderIds = new ArrayList<>();
