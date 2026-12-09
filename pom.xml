@@ -51,9 +51,6 @@
         <jackson.version>2.18.9</jackson.version>
         <slf4j.version>2.0.12</slf4j.version>
         <logback.version>1.5.25</logback.version>
-        <!-- 4.81.0+ is required for the change feed "All Versions and Deletes" pull model. -->
-        <azure-cosmos.version>4.82.0</azure-cosmos.version>
-        <aws-sdk.version>2.34.0</aws-sdk.version>
     </properties>
 
     <dependencies>
@@ -84,28 +81,6 @@
             <artifactId>multiclouddb-provider-spanner</artifactId>
             <version>${multiclouddb-provider-spanner.version}</version>
             <scope>runtime</scope>
-        </dependency>
-
-        <!-- ============================================================
-             Provider SDKs needed at COMPILE time by samples that call
-             provider-native APIs directly (e.g., ChangeFeedSample
-             pre-provisions a Cosmos AVAD container against the emulator,
-             and enables DynamoDB Streams on DynamoDB Local tables).
-             The Multicloud DB SDK itself only needs these at runtime
-             (see provider-* deps above) — declaring them here as compile
-             scope lets samples that opt into provider-specific setup do
-             so without changing the runtime classpath.
-             ============================================================ -->
-        <dependency>
-            <groupId>com.azure</groupId>
-            <artifactId>azure-cosmos</artifactId>
-            <version>${azure-cosmos.version}</version>
-        </dependency>
-
-        <dependency>
-            <groupId>software.amazon.awssdk</groupId>
-            <artifactId>dynamodb</artifactId>
-            <version>${aws-sdk.version}</version>
         </dependency>
 
         <!-- ============================================================

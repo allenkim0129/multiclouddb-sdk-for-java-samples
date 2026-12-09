@@ -92,8 +92,8 @@ public final class ComplexPojoSample {
     void run(String[] args) throws Exception {
         String usage = "Usage: cosmos [key|entra] [--existing] | dynamo [--existing]";
         check(args.length >= 1 && args.length <= 3, usage);
-        boolean existingResources = args[args.length - 1].equals("--existing");
-        int authArgs = args.length - (existingResources ? 1 : 0);
+        boolean existingAlias = args[args.length - 1].equals("--existing");
+        int authArgs = args.length - (existingAlias ? 1 : 0);
         check(authArgs >= 1 && authArgs <= 2, usage);
         String provider = args[0];
         check(provider.equals("cosmos") || provider.equals("dynamo"), usage);
@@ -105,25 +105,23 @@ public final class ComplexPojoSample {
         ConfigLoader.AppConfig config = ConfigLoader.load("serialization-" + provider + "-cloud.properties");
         MulticloudDbClientConfig sdkConfig = clientConfig(config, provider, entra);
         String runSuffix = UUID.randomUUID().toString();
-        String database = config.property("multiclouddb.database")
-                + (existingResources ? "" : "-pojo-" + runSuffix);
+        String database = config.property("multiclouddb.database");
         String collection = config.property("multiclouddb.collection");
         String runId = config.property("multiclouddb.runPrefix") + "-" + runSuffix;
         ResourceAddress address = new ResourceAddress(database, collection);
 
-        // Keep the exact resource names visible even if provisioning is interrupted.
+        // These are pre-created targets, not a claim that their existence or schema was checked.
         System.out.println("RESOURCE database=" + database + " collection=" + collection);
-        System.out.println("RESOURCE mode=" + (existingResources
-                ? "existing (no provisioning or resource deletion)" : "new per-run resources"));
+        System.out.println("RESOURCE mode=existing (no provisioning or resource deletion)");
         System.out.println("DOCUMENT partitionKey=" + runId
                 + " ids=jackson-baseline,jackson-paid,jackson-paid-2,jackson-paid-3,jackson-paid-4,jackson-new");
         if (provider.equals("cosmos")) {
             System.out.println("AUTH requested=" + (entra ? "entra (DefaultAzureCredential; account key excluded)" : "key"));
         }
         try (MulticloudDbClient client = MulticloudDbClientFactory.create(sdkConfig)) {
-            exercise(client, address, runId, existingResources);
+            exercise(client, address, runId);
         } catch (Exception | AssertionError failure) {
-            // Report the generated resource names, never account credentials.
+            // Report the configured resource names, never account credentials.
             System.err.println("Inspect this run's database=" + database + " collection=" + collection);
             System.err.println("Document keys if writes were attempted: "
                     + "partitionKey=" + runId
@@ -131,23 +129,12 @@ public final class ComplexPojoSample {
             throw failure;
         }
 
-        System.out.println(existingResources
-                ? "PASS: all checks and owned-document cleanup completed; existing resources retained. Do not run resource cleanup."
-                : "PASS: all checks and document cleanup completed; resource cleanup is a separate script");
+        System.out.println("PASS: all checks and owned-document cleanup completed; existing resources retained. Do not run resource cleanup.");
     }
 
-    void exercise(MulticloudDbClient client, ResourceAddress address, String runId, boolean existingResources) throws Exception {
+    void exercise(MulticloudDbClient client, ResourceAddress address, String runId) throws Exception {
         check(client.capabilities().isSupported(Capability.PARTIAL_UPDATE),
                 "This sample requires the PARTIAL_UPDATE capability (Cosmos or Dynamo)");
-
-        // Existing fixtures must already have the required schema; never ensure or create them.
-        if (!existingResources) {
-            OperationResponse<Void> databaseResponse = client.ensureDatabase(address.database());
-            System.out.println("DIAGNOSTICS ensureDatabase " + diagnosticsSummary(databaseResponse.diagnostics()));
-            OperationResponse<Void> containerResponse = client.ensureContainer(address);
-            System.out.println("DIAGNOSTICS ensureContainer " + diagnosticsSummary(containerResponse.diagnostics()));
-            System.out.println("PASS initialize database and container/table");
-        }
 
         // One unique partition per run. Cleanup may delete only this exact, confirmed-created key.
         MulticloudDbKey key = MulticloudDbKey.of(runId, "jackson-baseline");

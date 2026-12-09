@@ -200,9 +200,24 @@ echo $JAVA_HOME
 | **D** — DynamoDB Cloud | AWS CLI | `aws configure` required. Not installed? → [Install AWS CLI](#install-aws-cli) |
 | _(optional)_ | Node.js 18+ | Only for `dynamodb-admin` GUI |
 
-> **You do NOT need to create any databases, containers, or tables manually.**
-> The Risk Platform **auto-provisions** everything on startup via the SDK's
-> portable `ensureDatabase` / `ensureContainer` API.
+> **Prepare every database/container/table externally before starting the app.**
+> The pinned SDK removed `ensureDatabase`, `ensureContainer` and `provisionSchema`.
+> The app does not create resources or check their existence at startup; it seeds
+> documents into the following fixed demo targets. A missing target fails a normal
+> data operation, not a provisioning fallback.
+
+| Exact logical database | Required collections |
+| --- | --- |
+| `multiclouddb-sdk-for-java-risk-admin` | `tenants` |
+| `multiclouddb-sdk-for-java-risk-acme-capital` | `portfolios`, `positions`, `risk_metrics`, `alerts` |
+| `multiclouddb-sdk-for-java-risk-vanguard-partners` | `portfolios`, `positions`, `risk_metrics`, `alerts` |
+| `multiclouddb-sdk-for-java-risk-summit-wealth` | `portfolios`, `positions`, `risk_metrics`, `alerts` |
+| `multiclouddb-sdk-for-java-risk-shared` | `market_data` |
+
+Cosmos containers require `/partitionKey`. DynamoDB tables are named
+`<database>__<collection>` with String `partitionKey` (HASH) and `sortKey` (RANGE).
+Prepare resources for any additional tenant before using it. The setup commands
+below are operator actions, never automatic sample startup behavior.
 
 ---
 
@@ -919,7 +934,7 @@ This option connects to a **real Azure Cosmos DB account** using
 > - Azure CLI installed and on your PATH — not installed? → [Install Azure CLI](#install-azure-cli)
 > - Your identity signed in with `az login`
 > - The **Cosmos DB Built-in Data Contributor** data-plane RBAC role assigned to your identity
-> - **Contributor** or **Owner** ARM role on the resource group (for auto-provisioning databases/containers)
+> - A separately authorized operator must prepare databases/containers; the runtime app does not require ARM resource-creation permissions
 >
 > **First time?** See [Azure Setup for Option C](#azure-setup-for-option-c) for
 > step-by-step instructions on signing in, collecting credential values, and
@@ -978,21 +993,14 @@ mvn exec:exec `
   "-Dexec.args=-cp %classpath -Drisk.config=risk-platform-cosmos-cloud.properties com.multiclouddb.samples.riskplatform.RiskPlatformApp"
 ```
 
-On first run, the app auto-provisions all databases and containers via the
-Azure Resource Manager API, then seeds demo data. This may take **1–2 minutes**
-on first run. Subsequent runs skip existing resources and start in seconds.
+The app seeds demo documents into the pre-created targets listed above.
+It never invokes Azure Resource Manager or creates databases/containers.
 
 Expected output:
 ```
   Starting Risk Analysis Platform...
   Loaded config: risk-platform-cosmos-cloud.properties
-  Provisioning resources for Azure Cosmos DB...
-    Database: riskplatform-admin
-      Container: tenants
-    Database: acme-capital-risk-db
-      Container: portfolios
-      ...
-  Resource provisioning complete.
+  Required databases and containers/tables must already exist; see README-risk-platform.md.
   Seeding demo data...
   Demo data seeded successfully.
 
@@ -1107,7 +1115,7 @@ All databases deleted successfully.
 | `DefaultAzureCredential authentication failed` | Not signed in to Azure CLI | Run `az login`, then verify with `az account show` |
 | `The subscription … must match the tenant` (401) | Multiple Azure tenants; token issued for wrong tenant | Run `az account list -o table`, then `az account set --subscription <ID>` |
 | `Address already in use` on port 8090 | A previous instance is still running | Run the kill command in Step C5 above |
-| App exits silently after provisioning | First-run ARM deployments timed out | Re-run the app — it checks resource existence first and skips already-created resources |
+| Startup seed operation fails on a missing resource | Required target was not prepared | Prepare the exact database/container/table listed above; restarting does not provision it |
 
 ---
 
@@ -1119,7 +1127,7 @@ AWS default credential provider chain.
 picked up automatically from your AWS CLI configuration or IAM role.
 
 > **What you need:**
-> - An AWS account with permissions to create and manage DynamoDB tables
+> - Runtime data-access permissions for the pre-created DynamoDB tables; use a separately authorized operator for table setup
 > - AWS CLI installed and on your PATH — not installed? → [Install AWS CLI](#install-aws-cli)
 > - Credentials configured via `aws configure` (or IAM role / environment variables)
 > - **AmazonDynamoDBFullAccess** policy (or equivalent) attached to your IAM identity
@@ -1180,20 +1188,14 @@ mvn exec:exec `
   "-Dexec.args=-cp %classpath -Drisk.config=risk-platform-dynamo-cloud.properties com.multiclouddb.samples.riskplatform.RiskPlatformApp"
 ```
 
-On first run, the app auto-provisions all DynamoDB tables then seeds demo data.
-Subsequent runs skip existing tables and start immediately.
+The app seeds demo documents into pre-created DynamoDB tables.
+Every target listed above must exist before startup.
 
 Expected output:
 ```
   Starting Risk Analysis Platform...
   Loaded config: risk-platform-dynamo-cloud.properties
-  Provisioning resources for Amazon DynamoDB...
-    Table: acme-capital-risk-db__portfolios
-    Table: acme-capital-risk-db__positions
-    Table: acme-capital-risk-db__risk_metrics
-    Table: acme-capital-risk-db__alerts
-    ...
-  Resource provisioning complete.
+  Required databases and containers/tables must already exist; see README-risk-platform.md.
   Seeding demo data...
   Demo data seeded successfully.
 
@@ -1304,7 +1306,7 @@ All tables deleted successfully.
 | `Unable to load credentials from any provider in the chain` | No credentials configured | Run `aws configure` (see Step D1) or set `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` environment variables |
 | `ExpiredTokenException` | Temporary credentials (SSO / assumed role) have expired | Run `aws sso login --profile <profile>` — see [AWS SSO Alternative](#aws-sso-alternative-no-long-lived-keys) |
 | `AccessDeniedException` on `CreateTable` | IAM identity lacks DynamoDB permissions | See [Verify IAM Permissions](#verify-iam-permissions) |
-| `ResourceNotFoundException` | Table does not exist when reading | Re-run the app — auto-provisioning will recreate missing tables |
+| `ResourceNotFoundException` | Table does not exist when reading | Prepare the exact table externally; restarting does not create it |
 | `The security token included in the request is invalid` | Wrong region or credentials | Run `aws sts get-caller-identity` to verify account; check region — see [AWS Regions](#aws-regions) |
 | `Address already in use` on port 8090 | A previous instance is still running | Run the kill command in Step D5 above |
 
@@ -1659,8 +1661,6 @@ multiclouddb-samples/
     │   ├── RiskPlatformApp.java        # HTTP server + REST endpoints
     │   ├── data/
     │   │   └── DemoDataSeeder.java     # Realistic demo data for 3 tenants
-    │   ├── infra/
-    │   │   └── ResourceProvisioner.java # Auto-creates DBs/containers/tables
     │   ├── model/
     │   │   └── Models.java             # Domain model builders (Portfolio, Position, Risk, etc.)
     │   └── tenant/
@@ -2856,7 +2856,7 @@ Write-Host "Permissions OK"
 
 | Permission | Purpose in this app |
 |------------|---------------------|
-| `dynamodb:CreateTable` | Auto-provisioning tenant tables on first startup |
+| `dynamodb:CreateTable` | External operator setup only; not used by the application |
 | `dynamodb:DescribeTable` | Checking whether a table already exists before creating |
 | `dynamodb:ListTables` | Listing tables during verification |
 | `dynamodb:PutItem` | Writing demo data and all create/upsert operations |

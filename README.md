@@ -33,7 +33,7 @@ and all samples using the [pinned build procedure](README-serialization.md#build
 ```
 
 For subsequent Maven commands in this guide, use
-`"-Dmaven.repo.local=$PWD/.local/m2-4f60e354b87d0dadb67f5eb27c577525d0e05572"`
+`"-Dmaven.repo.local=$PWD/.local/m2-e8d16082f4551e2b3b044921ec7f2b8ee494eb02"`
 to select the installed artifacts. Account configuration remains external to the
 JAR; use the JAR-plus-resources classpath shown in the pinned guide.
 
@@ -51,15 +51,22 @@ configs. It uses the shared `ConfigLoader`; add the resources directory after th
 JAR on the runtime classpath (`"$jar;src/main/resources"` on Windows). The filled
 serialization configs remain **gitignored and excluded from the JAR**.
 See [Cosmos setup](README-serialization.md#cosmos-live-powershell).
-Each POJO run creates a dedicated database/table using a UUID suffix. After the run,
-use the [separate cleanup script](README-serialization.md#delete-this-runs-resources-separate-script)
-to remove that exact resource; exiting the app deletes documents, not the database/table.
+All sample databases/containers/tables must be prepared externally.
+SDK [microsoft/multiclouddb-sdk-for-java#160](https://github.com/microsoft/multiclouddb-sdk-for-java/pull/160)
+removed resource provisioning APIs. The POJO sample uses exact configured resource
+names and isolates documents with a UUID partition; `--existing` is now only a
+compatibility alias. It deletes confirmed-created documents, never fixture resources.
+Do not use the legacy generated-resource cleanup script for current runs.
+TODO and Risk use fixed demo targets documented in their guides; Risk still seeds documents.
 
 ---
 
 ## Portable CRUD + Query Sample
 
 Runs the same CRUD and query code against any provider. Switch by pointing `multiclouddb.config` at a different `.properties` file.
+
+Prepare the configured database/container/table and provider-specific schema before
+running, including on emulators. Startup does not create or validate resource existence.
 
 ### Against Cosmos DB (local emulator)
 
@@ -129,9 +136,10 @@ mvn exec:java -Dexec.mainClass=com.multiclouddb.samples.todo.TodoApp \
 
 ### Change Feed Samples
 
-> **Disabled in the current pin:** SDK main `4f60e35` temporarily disables Change
+> **Disabled in the current pin:** SDK main `e8d1608` temporarily disables Change
 > Feed and extended history on **all providers**. These sources compile but the
-> capability gates stop execution before feed provisioning. The setup commands
+> capability gates stop execution before feed operations. No sample provisions resources.
+> The setup commands
 > and output below are historical reference, not runnable validation for this pin.
 > See [SDK re-enablement tracking](https://github.com/microsoft/multiclouddb-sdk-for-java/issues/145).
 
@@ -145,19 +153,17 @@ Three samples demonstrate the SDK's pull-mode change feed. They use the dedicate
 > `com.multiclouddb.samples.changefeed` package — see
 > [`README-change-feed.md`](README-change-feed.md) for the deep dive.
 
-**Provisioning notes:**
+**External provisioning prerequisites (do not bypass the current capability gate):**
 
 - **Live Cosmos** — the account must have **Continuous Backup** enabled. When CB
   is on, the All-Versions-and-Deletes (AVAD) change feed (the source of
   CREATE/UPDATE/DELETE events) is available automatically on every container, so
-  the samples just call `ensureContainer` for a plain container. Verify CB with
+  prepare a database and plain container externally. Verify CB with
   `az cosmosdb show --query backupPolicy.type -o tsv` (expect `Continuous`).
-- **Cosmos emulator** — the emulator has no CB, so the samples pre-provision the
-  container with an AVAD `ChangeFeedPolicy` and a 10-minute retention (the
-  emulator's hard ceiling) on first run.
+- **Cosmos emulator** — prepare an AVAD container externally with the emulator's
+  supported retention (historically 10 minutes); the sample never creates it.
 - **DynamoDB (local or AWS)** — change feed is backed by DynamoDB Streams.
-  `ensureContainer` creates the table but does not enable streams, so the samples
-  enable a `NEW_AND_OLD_IMAGES` stream on the table after creating it. Only
+  Prepare the table and enable a `NEW_AND_OLD_IMAGES` stream externally. Only
   changes committed *after* the stream is enabled are surfaced.
 
 **First-time setup for live cloud accounts (one-time per checkout):**
@@ -429,7 +435,7 @@ multiclouddb-samples/
 
 ## SDK Version
 
-This branch targets Microsoft SDK main commit `4f60e354b87d0dadb67f5eb27c577525d0e05572`
+This branch targets Microsoft SDK main commit `e8d16082f4551e2b3b044921ec7f2b8ee494eb02`
 (pinned 2026-12-08):
 API/Cosmos/Dynamo `0.1.0-beta.2-SNAPSHOT` and Spanner `0.1.0-beta.1-SNAPSHOT`.
 The [build script](scripts/build-serialization-sample.ps1) installs these artifacts

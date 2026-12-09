@@ -73,19 +73,11 @@ import java.util.concurrent.atomic.AtomicLong;
  *   <li>Press Ctrl+C to stop. The watcher prints a final tally.</li>
  * </ol>
  *
- * <h3>Provisioning</h3>
- * Same requirements as {@link ChangeFeedSample}:
- * <ul>
- *   <li><b>Live Cosmos</b> — account must have Continuous Backup enabled
- *       (AVAD is then available automatically; a plain container works).</li>
- *   <li><b>Cosmos emulator</b> — the watcher pre-provisions the AVAD
- *       container with a 10-minute retention (the emulator's hard ceiling)
- *       on first run.</li>
- *   <li><b>DynamoDB (local or AWS)</b> — the watcher enables a
- *       {@code NEW_AND_OLD_IMAGES} DynamoDB Stream on the table after
- *       {@code ensureContainer} (the SDK does not enable streams by
- *       default).</li>
- * </ul>
+ * <h3>External resource prerequisites</h3>
+ * Same requirements as {@link ChangeFeedSample}: databases, containers/tables,
+ * backup/AVAD configuration and DynamoDB streams must be prepared externally.
+ * This watcher never creates or alters resources. The current SDK disables
+ * Change Feed on all providers; the capability gate stops execution.
  */
 public class ChangeFeedWatcherSample {
 
@@ -108,7 +100,6 @@ public class ChangeFeedWatcherSample {
         log.info("=== Multicloud DB Change Feed Watcher ===");
         log.info("Provider     : {}", provider.displayName());
 
-        boolean isDynamo = ProviderId.DYNAMO.equals(provider);
         boolean isCosmosEmulator = ProviderId.COSMOS.equals(provider)
                 && ChangeFeedSampleSupport.isLocalEndpoint(
                         appConfig.sdk().connection().get("endpoint"));
@@ -135,24 +126,7 @@ public class ChangeFeedWatcherSample {
                 return;
             }
 
-            // Never provision a native feed container while the SDK capability is disabled.
-            if (isCosmosEmulator) {
-                int throughputRU = parseThroughputRU(
-                        appConfig.property("multiclouddb.throughput", null));
-                ChangeFeedSampleSupport.provisionCosmosAvadContainer(
-                        appConfig, database, collection, throughputRU);
-            }
-
-            log.info("--- Provisioning '{}/{}' ---", database, collection);
-            client.ensureDatabase(database);
-            client.ensureContainer(address);
-
-            // DynamoDB: ensureContainer creates the table but does not enable
-            // DynamoDB Streams. Enable a NEW_AND_OLD_IMAGES stream now so the
-            // watcher has a source to read from.
-            if (isDynamo) {
-                ChangeFeedSampleSupport.enableDynamoStream(appConfig, database, collection);
-            }
+            log.info("--- Using pre-created resources '{}/{}' ---", database, collection);
 
             // Discover one cursor per feed range, positioned at the live tip.
             // Anything written BEFORE this call will not be surfaced.
@@ -266,21 +240,6 @@ public class ChangeFeedWatcherSample {
             log.warn("changefeed.poll.intervalMs={} is not a valid long; using default {} ms.",
                     raw, DEFAULT_POLL_INTERVAL_MS);
             return DEFAULT_POLL_INTERVAL_MS;
-        }
-    }
-
-    /**
-     * Parse the optional {@code multiclouddb.throughput} property as an
-     * integer RU/s value. Returns 0 (let Cosmos pick the default) when the
-     * property is absent or unparseable.
-     */
-    static int parseThroughputRU(String raw) {
-        if (raw == null || raw.isBlank()) return 0;
-        try {
-            return Integer.parseInt(raw.trim());
-        } catch (NumberFormatException nfe) {
-            log.warn("multiclouddb.throughput={} is not a valid integer; using Cosmos default.", raw);
-            return 0;
         }
     }
 

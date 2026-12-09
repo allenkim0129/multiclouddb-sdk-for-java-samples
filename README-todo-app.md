@@ -8,6 +8,13 @@
 > omit it. The profile packages UI assets but not account configuration files.
 > Reads unwrap `OperationResponse.result()`. TODO edits still read/merge/upsert
 > for cross-provider behavior; see the POJO guide for Cosmos/Dynamo partial updates.
+> SDK PR160 removed all resource provisioning APIs. Prepare the logical database
+> `multiclouddb-sdk-for-java-todo-app` and collection `todos` before startup:
+> Cosmos uses a container with `/partitionKey`; Dynamo uses
+> `multiclouddb-sdk-for-java-todo-app__todos` with String `partitionKey` (HASH) and
+> `sortKey` (RANGE); Spanner requires the instance/database/table schema in the
+> setup sections below. The app performs no resource creation, schema repair or
+> existence preflight. The setup commands are separate operator actions.
 
 A simple CRUD **web application** that demonstrates the Multicloud DB SDK's
 provider-portable API. The same Java code runs against **Azure Cosmos DB**,

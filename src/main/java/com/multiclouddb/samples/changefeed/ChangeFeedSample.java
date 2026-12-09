@@ -34,9 +34,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * primitives: {@code listCursors}, {@code readChanges}, and the opaque
  * cursor-token round-trip.
  * <p>
- * <b>Supported providers:</b> Azure Cosmos DB and Amazon DynamoDB. Spanner
- * does not yet ship change-feed support and will be rejected by the capability
- * check below.
+ * Change Feed is currently disabled on all providers by the pinned SDK.
+ * The capability check below prevents feed execution.
  * <p>
  * Usage:
  *
@@ -49,37 +48,19 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   #   1. cp src/main/resources/change-feed-cosmos-cloud.properties.template \
  *   #         src/main/resources/change-feed-cosmos-cloud.properties
  *   #      (then fill in endpoint+key — the runtime file must live under
- *   #       src/main/resources/ so it ends up on the fat-jar classpath; the
- *   #       runtime file is gitignored)
+ *   #       src/main/resources/ as an external classpath entry after the JAR;
+ *   #       the runtime file is gitignored and must not be packaged)
  *   #   2. mvn clean package -DskipTests
  *   java -Dmulticlouddb.config=change-feed-cosmos-cloud.properties \
  *        -cp target/multiclouddb-samples-1.0.0-SNAPSHOT-jar-with-dependencies.jar \
  *        com.multiclouddb.samples.changefeed.ChangeFeedSample
  * </pre>
  *
- * <h3>Provisioning</h3>
- * Change feed requires provider-side setup that {@code ensureContainer} does
- * NOT enable by default:
- * <ul>
- *   <li><b>Cosmos DB (live, Continuous-Backup account)</b> — when the account
- *       has Continuous Backup enabled, the All-Versions-and-Deletes (AVAD)
- *       change feed is available automatically on every container; no
- *       explicit {@code ChangeFeedPolicy} is required. The sample just calls
- *       {@code ensureContainer} for a plain container and reads in AVAD mode.
- *       Verify CB with
- *       {@code az cosmosdb show --query backupPolicy.type -o tsv} (expect
- *       {@code Continuous}).</li>
- *   <li><b>Cosmos DB (local emulator)</b> — the emulator does not support
- *       Continuous Backup. The sample detects {@code localhost}/{@code 127.0.0.1}
- *       endpoints and pre-provisions the AVAD container directly via the
- *       Cosmos SDK with a 10-minute {@code ChangeFeedPolicy} (the emulator's
- *       hard ceiling).</li>
- *   <li><b>DynamoDB (local or AWS)</b> — {@code ensureContainer} creates the
- *       table but does NOT enable DynamoDB Streams. The sample enables a
- *       {@code NEW_AND_OLD_IMAGES} stream on the table after creating it, then
- *       reads the change feed from it. Only changes committed after the stream
- *       is enabled are surfaced.</li>
- * </ul>
+ * <h3>External resource prerequisites</h3>
+ * Prepare databases, containers/tables, Cosmos AVAD/backup configuration and
+ * DynamoDB NEW_AND_OLD_IMAGES streams outside the sample. Neither the SDK nor
+ * this sample creates or alters resources. Preparation does not bypass the
+ * current Change Feed capability restriction.
  * This sample uses a dedicated database ({@code multiclouddb-sdk-for-java-changefeed})
  * and container ({@code change-feed-demo}) to avoid conflicting with non-AVAD
  * containers created by other sample runs. Both names are configurable via
@@ -103,7 +84,6 @@ public class ChangeFeedSample {
         log.info("=== Multicloud DB Change Feed Sample ===");
         log.info("Provider: {}", provider.displayName());
 
-        boolean isDynamo = ProviderId.DYNAMO.equals(provider);
         boolean isCosmosEmulator = ProviderId.COSMOS.equals(provider)
                 && ChangeFeedSampleSupport.isLocalEndpoint(
                         appConfig.sdk().connection().get("endpoint"));
@@ -125,29 +105,7 @@ public class ChangeFeedSample {
                 return;
             }
 
-            // Provision the emulator's AVAD container only after the capability gate.
-            if (isCosmosEmulator) {
-                int throughputRU = parseThroughputRU(
-                        appConfig.property("multiclouddb.throughput", null));
-                ChangeFeedSampleSupport.provisionCosmosAvadContainer(
-                        appConfig, database, collection, throughputRU);
-            }
-
-            // === 1. Provision schema ===
-            // On a live Continuous-Backup account this creates a plain
-            // container — AVAD is available automatically because CB is
-            // enabled at the account level. On the emulator the container
-            // was already created above and this is a no-op verification.
-            log.info("--- Provisioning '{}/{}' ---", database, collection);
-            client.ensureDatabase(database);
-            client.ensureContainer(address);
-
-            // DynamoDB: ensureContainer creates the table but does not enable
-            // DynamoDB Streams. Enable a NEW_AND_OLD_IMAGES stream now so the
-            // change feed has a source to read from.
-            if (isDynamo) {
-                ChangeFeedSampleSupport.enableDynamoStream(appConfig, database, collection);
-            }
+            log.info("--- Using pre-created resources '{}/{}' ---", database, collection);
 
             // === 2. List cursors at the live tip ===
             // No events committed before this call will be surfaced.
@@ -215,18 +173,6 @@ public class ChangeFeedSample {
         }
     }
 
-    // ── Helpers ────────────────────────────────────────────────────────────
-
-    static int parseThroughputRU(String raw) {
-        if (raw == null || raw.isBlank()) return 0;
-        try {
-            return Integer.parseInt(raw.trim());
-        } catch (NumberFormatException nfe) {
-            log.warn("multiclouddb.throughput={} is not a valid integer; using Cosmos default.", raw);
-            return 0;
-        }
-    }
-
     // ── Writer thread ────────────────────────────────────────────────────────
 
     private static void runWriter(MulticloudDbClient client,
@@ -254,9 +200,8 @@ public class ChangeFeedSample {
             Thread.sleep(200);
 
             // One DELETE to demonstrate the DELETE event type. DELETE events
-            // require AVAD on Cosmos (enabled here via the emulator
-            // pre-provisioning above or implicitly via Continuous Backup) and
-            // a NEW_AND_OLD_IMAGES stream on DynamoDB (enabled above).
+            // require externally configured AVAD on Cosmos and
+            // a NEW_AND_OLD_IMAGES stream on DynamoDB.
             client.delete(address, first);
             log.info("  [writer] delete cf-1");
         } catch (InterruptedException ie) {

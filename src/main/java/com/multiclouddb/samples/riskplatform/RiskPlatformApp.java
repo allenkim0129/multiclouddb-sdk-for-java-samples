@@ -11,7 +11,6 @@ import com.multiclouddb.api.MulticloudDbKey;
 import com.multiclouddb.api.ProviderId;
 import com.multiclouddb.api.QueryRequest;
 import com.multiclouddb.samples.riskplatform.data.DemoDataSeeder;
-import com.multiclouddb.samples.riskplatform.infra.ResourceProvisioner;
 import com.multiclouddb.samples.riskplatform.tenant.TenantManager;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -680,9 +679,7 @@ public class RiskPlatformApp {
 
         MulticloudDbClient client = MulticloudDbClientFactory.create(config);
 
-        // Provision databases/containers/tables (provider-specific)
-        ResourceProvisioner provisioner = new ResourceProvisioner(client);
-        provisioner.provision();
+        System.out.println("  Required databases and containers/tables must already exist; see README-risk-platform.md.");
 
         TenantManager tenantManager = new TenantManager(client);
 

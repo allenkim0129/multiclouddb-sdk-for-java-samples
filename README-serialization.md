@@ -1,18 +1,21 @@
 # Complex POJO serialization: live accounts
 
 This is customer code for the Map-based public API in
-[SDK main at `4f60e35`](https://github.com/microsoft/multiclouddb-sdk-for-java/commit/4f60e354b87d0dadb67f5eb27c577525d0e05572),
+[SDK main at `e8d1608`](https://github.com/microsoft/multiclouddb-sdk-for-java/commit/e8d16082f4551e2b3b044921ec7f2b8ee494eb02),
 pinned on 2026-12-08. It demonstrates the SDK's partial `update` on Cosmos/Dynamo
 and full create-or-replace via `upsert`; it does not implement its own update engine
 or promise a new numeric contract.
 Only synthetic orders are used. **The app is live-only and requires an explicit
 provider and configured test target. Running it performs real database operations
 without an additional confirmation flag. Building does not run the live app.**
-By default, startup creates a unique per-run database/container or table in the configured account.
-Use [`--existing`](#existing-fixture-no-provisioning) only with an explicitly approved,
-pre-created fixture to skip all provisioning and leave its resources intact.
-The Java sample removes its test documents; resource deletion is a **separate, manually
-invoked script**, not automatic on app/debugger exit. See [resource cleanup](#delete-this-runs-resources-separate-script).
+All resources must be prepared externally before execution. The SDK removed
+`ensureDatabase`, `ensureContainer` and `provisionSchema` in
+[microsoft/multiclouddb-sdk-for-java#160](https://github.com/microsoft/multiclouddb-sdk-for-java/pull/160).
+The configured database/collection are exact existing names; no UUID database is created.
+[`--existing`](#existing-fixture-no-provisioning) remains an optional compatibility alias:
+with or without it, execution uses existing resources and only the document partition gets a UUID.
+The Java sample removes its confirmed-created test documents, never the fixture resources.
+The legacy resource cleanup script is only for older runs; do not use it for this sample's fixtures.
 
 **App name:** Complex POJO Serialization. **Main class:**
 [`com.multiclouddb.samples.serialization.ComplexPojoSample`](src/main/java/com/multiclouddb/samples/serialization/ComplexPojoSample.java).
@@ -34,7 +37,7 @@ original input. Follow `exercise` from top to bottom:
 via partial `update`, full `upsert`/read,
 partition-scoped `query`/restore, and owned-key cleanup.
 There are no deliberate error probes or separate helper classes. Every completed
-SDK operation, including provisioning, cleanup and each query page, prints its
+SDK data operation, including cleanup and each query page, prints its
 public diagnostics without native details or token contents.
 `run` names the command argument `provider`; input creation, required-property checks
 and comparisons are methods in the same file.
@@ -86,7 +89,7 @@ executables to `PATH`. Start in this sample repository's root. The build downloa
 dependencies, but needs no cloud credentials.
 
 The pin is Microsoft SDK `main` as fetched on 2026-12-08:
-`4f60e354b87d0dadb67f5eb27c577525d0e05572`. Later main commits are not followed
+`e8d16082f4551e2b3b044921ec7f2b8ee494eb02`. Later main commits are not followed
 automatically. This is a source-built SNAPSHOT, not a released SDK.
 
 ```powershell
@@ -95,9 +98,9 @@ mvn -version
 .\scripts\build-serialization-sample.ps1
 ```
 
-The script checks out that SHA beneath `.local/sdk-4f60e354b87d0dadb67f5eb27c577525d0e05572`, refuses modified
+The script checks out that SHA beneath `.local/sdk-e8d16082f4551e2b3b044921ec7f2b8ee494eb02`, refuses modified
 or differently pinned source and local `.mvn/maven.config` overrides, and installs
-the SDK into **`.local/m2-4f60e354b87d0dadb67f5eb27c577525d0e05572`**, not `~/.m2`.
+the SDK into **`.local/m2-e8d16082f4551e2b3b044921ec7f2b8ee494eb02`**, not `~/.m2`.
 Revision-specific directories leave any older SDK checkout/artifacts untouched;
 the Git clone enables long paths for Windows.
 It reads the actual versions from the pinned SDK POM:
@@ -121,14 +124,15 @@ Hash verification uses .NET SHA-256 directly; the `Get-FileHash` PowerShell cmdl
 is not required. A Maven `BUILD SUCCESS` is not the final result: the script must
 also complete its artifact verification and print `Built and checked offline`.
 
-The build uses Cosmos **4.82.0**, AWS **2.34.0**, and the Jackson **2.18.9 BOM**
-to match the pinned SDK's dependencies.
+The pinned SDK providers contain Cosmos **4.82.0** and AWS **2.34.0**.
+The application uses the Jackson **2.18.9 BOM**. Direct native SDK dependencies
+used only by the removed provisioning helpers are no longer needed.
 No SDK shading or relocation changes are made.
 
 For subsequent edits to **sample code only**, rebuild with the same isolated repository:
 
 ```powershell
-$sha = '4f60e354b87d0dadb67f5eb27c577525d0e05572'
+$sha = 'e8d16082f4551e2b3b044921ec7f2b8ee494eb02'
 $repo = Join-Path $PWD ".local\m2-$sha"
 mvn "-Pserialization-pr" "-Dmaven.repo.local=$repo" clean package
 if ($LASTEXITCODE -ne 0) { throw 'Sample build failed' }
@@ -149,7 +153,7 @@ declare checked exceptions. No error is swallowed or replaced with a default;
 the SDK's existing callback-error normalization still applies.
 **Change Feed and extended history are temporarily disabled on all providers in
 this pin.** These sources still compile, but the capability gates prevent feed
-execution and provisioning. Do not treat compilation or cursor serialization as
+execution. Provisioning was removed entirely. Do not treat compilation or cursor serialization as
 evidence of working feed delivery.
 There are no alternate SDK source roots.
 The `serialization-pr` profile is active by default, includes all samples and uses
@@ -170,18 +174,17 @@ java -cp $cp $main cosmos
 $LASTEXITCODE
 ```
 
-The app prints the generated `RESOURCE database=... collection=...` names before connecting,
+The app prints the configured `RESOURCE database=... collection=...` names before connecting,
 test `PASS` statements, per-operation `DIAGNOSTICS` lines and errors. It does not dump POJOs,
 Maps or runtime types. Inputs remain visible and editable in
 `Order.java` and the `ORDER_JSON` text block in `ComplexPojoSample.java`.
 There is no preview mode. Missing arguments fail with usage instead of connecting.
 Use the terminal build and run commands above; no repository-provided IDE launch
-configuration is required. Running the sample performs real database operations
-and, unless `--existing` is selected, resource provisioning.
+configuration is required. Running the sample performs real document operations
+against the configured existing resources, regardless of `--existing`.
 Let execution finish so `finally` can delete its documents;
-forcibly stopping the process can leave them behind. In default provisioning mode,
-the generated database/table remains until you run the separate cleanup script.
-Existing fixtures must be retained; never use resource cleanup for `--existing`.
+forcibly stopping the process can leave them behind.
+Existing fixtures must be retained; never run resource cleanup for a current sample run.
 
 Personal VS Code F5 settings can be kept in `.vscode/`, which is Git-ignored.
 The build still generates `.local/serialization-maven-settings.xml` for optional
@@ -189,7 +192,7 @@ local IDE imports using the pinned SDK profile and isolated Maven repository.
 Local launch configurations should run the terminal build script before launching
 the generated JAR; F5 starts the same live operations as the terminal command.
 If stepping into SDK sources, update personal `sourcePaths` to the new
-`.local/sdk-4f60e354b87d0dadb67f5eb27c577525d0e05572` checkout rather than the old pin.
+`.local/sdk-e8d16082f4551e2b3b044921ec7f2b8ee494eb02` checkout rather than the old pin.
 
 `ComplexPojoSample.java` configures one Jackson `ObjectMapper` at the top of the
 class: `JavaTimeModule` handles Java dates and ISO strings replace date timestamps.
@@ -228,38 +231,29 @@ Missing keys differ from explicit nulls.
 
 ## Live prerequisites and safety
 
-**You choose the account, database prefix and collection name in properties.**
-In the default provisioning mode the configured database name is a **prefix**, not the actual target:
-each run uses `<configured-database>-pojo-<UUID>`. The same UUID makes its document
-partition unique. Cosmos gets a dedicated database containing the configured container;
-Dynamo gets the physical table `<configured-database>-pojo-<UUID>__<collection>`.
-In that default mode the original configured database/table is not touched. Startup calls
-`client.ensureDatabase(address.database())` followed by `client.ensureContainer(address)`.
-Cosmos creates missing databases/containers; DynamoDB's database call is a no-op,
-and its container call creates `<database>__<collection>` with on-demand billing
-and waits for the table to become active. The SDK's ensure calls remain idempotent;
-UUID naming provides isolation, not a create-only ownership guarantee.
-
-With `--existing`, the configured database and collection instead identify the exact
-approved fixture; see the fixture contract below. No ensure calls run in that mode.
+**You choose the account and exact existing database/collection names in properties.**
+Replace any old database-prefix setting with the name of an approved, pre-created
+fixture. No suffix is appended to the database, with or without `--existing`.
+Cosmos uses that database/container; Dynamo uses `<database>__<collection>`.
+Only `multiclouddb.runPrefix` receives a fresh UUID for document isolation.
+Neither the SDK nor any sample creates or alters databases, containers, tables or
+feed infrastructure. There is no native provisioning fallback.
 
 Use disposable test accounts, not production data. **Java cleanup deletes only this run's
 documents.** Resources remain even after a successful run or failed initialization.
-The separate cleanup script deletes exactly one generated database/table after showing
-its full resource ID and requiring confirmation; it never lists or deletes by prefix.
-Never put unrelated data in these disposable resources. Provisioning can incur
-ongoing resource charges; live calls also cost RU/request capacity and require networking/firewall
+Never run the legacy resource cleanup script on the fixture. Externally prepared
+resources can incur ongoing charges; live calls also cost RU/request capacity and require networking/firewall
 access. There is no unlimited polling or unscoped table scan, but SDK retries and
 network timeouts can add latency/requests; this is not a hard monetary/time budget.
 
-| Provider | Created schema | Java sample permissions |
+| Provider | Required existing schema | Java sample permissions |
 | --- | --- | --- |
-| Cosmos DB for NoSQL | Database + container, partition key path **`/partitionKey`**, normal `id` | Default key mode: account key authorized for creation and item CRUD/query; account metadata-write restrictions must permit provisioning. Explicit Entra mode has a provisioning limitation; see [Entra selection](#cosmos-entra-selection-manual-validation) |
-| DynamoDB | Physical table **`<generated-database>__<collection>`**, String hash key **`partitionKey`**, String range key **`sortKey`**, `PAY_PER_REQUEST` | `dynamodb:DescribeTable`, `CreateTable`, `PutItem`, `UpdateItem`, `GetItem`, `DeleteItem`, and query permissions (`PartiQLSelect` for the translated query path) |
+| Cosmos DB for NoSQL | Database + container, partition key path **`/partitionKey`**, normal `id` | Account key or Entra data-plane identity authorized for item CRUD/query and required metadata reads; no resource creation permission is needed by the sample |
+| DynamoDB | Physical table **`<database>__<collection>`**, String hash key **`partitionKey`**, String range key **`sortKey`** | `PutItem`, `UpdateItem`, `GetItem`, `DeleteItem`, and query permissions (`PartiQLSelect` for the translated query path); prepare table/schema separately |
 
-Initialization errors propagate immediately, before document writes. Resource creation
-uses the pinned SDK's provider defaults; it does not create cloud accounts or configure
-custom throughput, indexes or networking.
+The sample does not preflight remote resource existence/schema/permissions.
+A missing or incompatible target fails the normal data operation; no success is
+inferred from configuration metadata alone.
 
 The POJO sample uses the same **`ConfigLoader` and `.properties` format as the other
 samples**, with no separate settings class or `MCDB_*` environment mapping.
@@ -276,10 +270,8 @@ could expose credentials. Diagnose access errors privately in your cloud tooling
 
 The sample checks for missing required properties and a provider/argument mismatch.
 It does not impose its own name lengths, character restrictions, endpoint syntax or
-region format rules; the SDK/provider validates those. Choose short database prefixes
-and collection names using letters, digits, dot, underscore or hyphen so the cleanup
-script can accept them. Allow space in provider name limits for `-pojo-` plus the
-36-character UUID (and `__<collection>` for Dynamo). A fresh UUID is also appended to
+region format rules; the SDK/provider validates those. Use the exact pre-created
+database/collection names. A fresh UUID is appended only to
 `multiclouddb.runPrefix` on every run; queries are partition-scoped to that unique run.
 
 ## Cosmos live (PowerShell)
@@ -287,7 +279,7 @@ script can accept them. Allow space in provider name limits for `-pojo-` plus th
 `cosmos` (or `cosmos key`) retains account-key authentication.
 `cosmos entra` explicitly selects the SDK's `DefaultAzureCredential` path; see
 [Entra selection](#cosmos-entra-selection-manual-validation) before attempting a run.
-This option does not change the sample's provisioning/cleanup behavior.
+This option does not change the existing-resource or owned-document cleanup behavior.
 
 To configure the target interactively, run in your current PowerShell terminal:
 
@@ -295,7 +287,7 @@ To configure the target interactively, run in your current PowerShell terminal:
 .\scripts\configure-cosmos-sample.ps1
 ```
 
-It asks for endpoint, database prefix, container, and a **hidden primary key**, with no
+It asks for endpoint, exact existing database/container names, and a **hidden primary key**, with no
 authentication selection menu. It writes:
 
 ```text
@@ -381,11 +373,10 @@ the primary key stored in either local config file.
 
 **Prepare only until identity, account, permissions and resource scope have been
 approved.** This is not a read-only sign-in check: executing the sample
-attempts writes, queries and document deletes. Without `--existing` it also attempts
-`ensureDatabase`/`ensureContainer`.
+attempts writes, queries and document deletes. No invocation performs resource provisioning.
 No live execution or identity selection is established by this sample change.
 
-Use the same properties format with endpoint, database name (prefix only without `--existing`), collection and
+Use the same properties format with endpoint, exact existing database name, collection and
 run prefix. For a new Entra-only file omit `multiclouddb.connection.key`; the
 key-prompting configuration script above is for key authentication, not Entra.
 Keep configuration outside the JAR. Existing key files do not need to be edited:
@@ -417,19 +408,16 @@ tokens, perform login or fall back to an account key. Agree the intended identit
 and ensure competing credential sources cannot select a different principal before
 running. Authentication and Cosmos authorization are separate.
 
-**Default provisioning remains a limitation for Entra validation.** Cosmos native
-data-plane RBAC does not authorize database/container creation through the data
-endpoint merely because item CRUD is allowed. Without `--existing`, this sample generates a fresh
-UUID database and calls ensure before item operations, so Entra execution can stop
-at provisioning even with valid credentials and item permissions. A successful
-sign-in does not establish that the full walkthrough can run. Use the explicitly
-selected existing-fixture mode below after a resource owner prepares and approves
-the fixture. There is no automatic mode switch or account-key fallback.
-No key retry, resource creation or live validation was performed for this change.
+**Resources must already exist.** Cosmos data-plane RBAC and item permissions are
+separate from the permissions used by an operator to prepare resources externally.
+A successful sign-in does not establish that the full walkthrough can run.
+No account-key fallback, resource creation or live validation was performed for this change.
 
 ### Existing fixture (no provisioning)
 
-Append `--existing` as the **last argument**:
+Every invocation now uses existing resources. The optional **last argument**
+`--existing` is retained as a compatibility alias; these commands are equivalent
+to the same commands without that flag:
 
 ```text
 cosmos --existing
@@ -438,8 +426,7 @@ cosmos entra --existing
 dynamo --existing
 ```
 
-Without this flag the old per-run resource provisioning behavior is unchanged.
-With it, `multiclouddb.database` is the **exact existing database name**, not a
+With or without this flag, `multiclouddb.database` is the **exact existing database name**, not a
 prefix, and `multiclouddb.collection` is the exact existing container name.
 Supply them in the existing external properties file, or override only these
 non-secret fields explicitly (after separate authorization to run):
@@ -452,7 +439,7 @@ java "-Dmulticlouddb.database=APPROVED_EXISTING_DATABASE" `
 ```
 
 Connection endpoint/provider settings still come from the normal external config;
-Entra mode still removes any merged account key. This flag does not discover,
+Entra mode still removes any merged account key. The sample does not discover,
 create, repair or validate remote schema. A missing or incompatible fixture fails
 the normal data operation; there is no ensure/provisioning fallback.
 
@@ -480,7 +467,7 @@ P query-page calls + 6 document deletes = 19 + P public data calls**.
 With four matches and the requested maximum page size of two, at least two
 pages are needed; empty/short pages may require more. The ten-page cap gives
 **21-29 public data calls** for a successful run honoring that page-size bound.
-Default provisioning mode adds two ensure calls (23-31 total); existing mode adds none.
+The optional `--existing` alias does not change this count.
 There are **zero ensure/database/container creation or resource-deletion calls**.
 Capability inspection is local; client setup, native SDK retries and metadata
 requests can add network requests, so these counts are not a native request/cost
@@ -511,7 +498,7 @@ resource creation, identity acquisition or permission-changing authorization.
 
 Copy the [Dynamo template](src/main/resources/serialization-dynamo-cloud.properties.template)
 to `src/main/resources/serialization-dynamo-cloud.properties` and fill in the
-region, database prefix, collection and run prefix:
+region, exact existing logical database name, collection and run prefix:
 
 ```powershell
 Copy-Item src/main/resources/serialization-dynamo-cloud.properties.template `
@@ -561,7 +548,7 @@ environment.
 ## Read results and clean up
 
 The sample calls the public SDK:
-**capability check -> ensure database/container (omitted with `--existing`) -> create six orders -> read baseline by key -> partial POJO-field update -> read -> partial Map update -> read -> full upsert -> read -> query four PAID orders across pages -> attempt deletion of every confirmed-created document**.
+**capability check -> create six orders in existing resources -> read baseline by key -> partial POJO-field update -> read -> partial Map update -> read -> full upsert -> read -> query four PAID orders across pages -> attempt deletion of every confirmed-created document**.
 It compares reads, queries and restored POJOs to the corresponding original inputs.
 Successful checks print `PASS`; document values are included only in mismatch errors.
 
@@ -579,7 +566,7 @@ constructs only the expected comparison value; it is never sent as a full update
 
 **`update` is a shallow, atomic partial update, not full replacement or recursive
 merge.** Cosmos/Dynamo support it; Spanner does not. This sample checks
-`PARTIAL_UPDATE` before provisioning. Each call accepts 1-10 literal top-level
+`PARTIAL_UPDATE` before document operations. Each call accepts 1-10 literal top-level
 field names; nested Maps/Lists replace the entire supplied field. Dots/slashes
 are not paths, null does not delete a field, reserved identity/metadata/TTL names
 cannot be updated, and TTL options are not supported. An absent key fails with
@@ -625,10 +612,10 @@ Cleanup still attempts all confirmed-created keys and reports any cleanup failur
 
 ### Inspect the new diagnostics
 
-The default walkthrough prints a `DIAGNOSTICS <step>` line after `ensureDatabase`,
-`ensureContainer`, all six creates, every read/partial update, upsert, each query page
+The walkthrough prints a `DIAGNOSTICS <step>` line after
+all six creates, every read/partial update, upsert, each query page
 and every successful cleanup delete. The step label distinguishes repeated operations.
-Existing-fixture mode omits the two provisioning calls and their diagnostics.
+There are no provisioning calls or provisioning diagnostics in any invocation.
 The SDK calls and response variables stay directly visible in `exercise`; only
 the safe output formatting is shared in `diagnosticsSummary`.
 
@@ -658,11 +645,10 @@ same output; no native logging flag or extra database call is required.
 Missing diagnostics or consumption prints `<unavailable>`. Other optional values
 remain `null`; no values are fabricated. Consumption is resource usage, not money;
 `PARTIAL`/`UNKNOWN` coverage must not be interpreted as the total cost of retries.
-Management calls can have timing/outcome without native request IDs, status or
-consumption. Fields vary by provider and operation; the sample shows the actual
+Fields vary by provider and operation; the sample shows the actual
 available data rather than promising every field is populated.
 
-`OperationResponse` supplies diagnostics for point/management calls;
+`OperationResponse` supplies diagnostics for point calls;
 `QueryPage.diagnostics()` supplies them for each page. An SDK exception exposes
 `MulticloudDbException.diagnostics()`, which the existing top-level failure
 formatter includes safely. No deliberate failing call is added. An actual missing
@@ -701,16 +687,17 @@ failure, the error output includes the selected database/collection, partition k
 those exact keys and delete documents you confirm belong to that run. If abrupt termination prevents
 that error output, establish ownership from the document's run ID and synthetic
 contents before deleting anything. Do not delete shared resources or delete by prefix.
-For default provisioning runs only, the separate script below can remove the
-entire disposable resource, including leftover documents, once you confirm it
-belongs to that run. It must not be used for an existing fixture.
+The legacy script below is only for resources left by older provisioning versions.
+It must not be used for any current sample fixture.
 
 ### Delete this run's resources (separate script)
 
-**Default provisioning runs only. Never use this for `--existing` fixtures.**
+**Historical cleanup only. Do not use this for resources used by the current sample,
+with or without `--existing`.** The examples below apply only to older versions
+that created UUID-suffixed resources. This version never creates such resources.
 
-The pinned public SDK has no database/container deletion API. Instead of adding native
-SDK calls to the Java walkthrough, use
+The pinned public SDK has no database/container creation or deletion API.
+For separately authorized cleanup of an older run's generated resources only, use
 [`scripts/cleanup-serialization-sample.ps1`](scripts/cleanup-serialization-sample.ps1)
 after the run. This is **manual**. It does not read or print your
 properties file or primary key.
@@ -791,7 +778,7 @@ Use the optional emulator runbook below to exercise the migrated apps.
 ### Optional emulator smoke runbook (not executed here)
 
 Use only a **disposable local emulator** that you deliberately started. The legacy
-apps' `main` methods auto-provision and/or seed fixed demo targets; they **do not
+apps' `main` methods use pre-created fixed demo targets, and Risk seeds demo documents; they **do not
 inherit the POJO sample's owned-key cleanup safeguards**. Do not point these commands
 at cloud accounts or shared production data. Account/permissions/cost approval
 is still required before any later live experiment.
@@ -833,7 +820,7 @@ against live targets; dispose of only your dedicated local emulator when finishe
 
 Change Feed smoke is **blocked by the pinned SDK's capability gates on every
 provider**, including emulators. The one-shot/watcher report that restriction
-before their native container provisioning; extended-retention configuration is
+before any feed operations; all native provisioning helpers were removed. Extended-retention configuration is
 rejected by the SDK. No live fallback or capability bypass is provided.
 The [feed guide](README-change-feed.md) retains historical setup information, not
 a runnable feed-validation procedure for this pin.

@@ -1,15 +1,20 @@
 # Multicloud DB SDK — Change Feed Samples
 
-> **Current pin: Change Feed is disabled.** Microsoft SDK main `4f60e35`
+> **Current pin: Change Feed is disabled.** Microsoft SDK main `e8d1608`
 > (pinned 2026-12-08) temporarily disables Change Feed and extended history on every
 > provider, including local emulators. The samples compile against this pin,
-> but one-shot/watcher capability checks stop before feed provisioning and the
+> but one-shot/watcher capability checks stop before feed operations and the
 > SDK rejects extended-retention configuration. Do not bypass these gates.
 > The support tables, setup instructions and captured outputs below describe
 > historical behavior, not current availability or a runnable smoke test.
 > Use the [pinned build guide](README-serialization.md#build-the-exact-sdk-and-sample-windows-powershell).
 > Cursor callbacks remain application-owned, and `listCursors(...).result()`
 > unwraps the current response API. Keep `connectionMode` omitted.
+> SDK PR160 removed all resource provisioning APIs. The samples no longer create
+> Cosmos databases/containers or create/alter DynamoDB tables/streams through native
+> SDKs either. Prepare resources and feed configuration externally; no existence
+> check is implied by a configuration file. Old provisioning output below is
+> historical only and will not appear with this version.
 
 Command-line samples that demonstrate the Multicloud DB SDK's **pull-mode
 change feed** on Azure Cosmos DB and Amazon DynamoDB.
@@ -34,8 +39,8 @@ change feed** on Azure Cosmos DB and Amazon DynamoDB.
 > | Environment | Prerequisite |
 > |-------------|-------------|
 > | **Cosmos DB (live)** | Account must have **Continuous Backup** enabled (AVAD is then automatic on every container). |
-> | **Cosmos DB (emulator)** | The sample auto-provisions an AVAD container with a 10-min retention policy (no manual setup). |
-> | **DynamoDB (local or AWS)** | The sample enables a `NEW_AND_OLD_IMAGES` DynamoDB Stream on the table after `ensureContainer` (the SDK does not enable streams by default). Only changes after the stream is enabled are surfaced. |
+> | **Cosmos DB (emulator)** | Prepare the database and AVAD container externally, within the emulator's supported retention limit. |
+> | **DynamoDB (local or AWS)** | Prepare `<database>__<collection>` with String `partitionKey`/`sortKey` keys and a `NEW_AND_OLD_IMAGES` stream externally. Only changes after stream enablement are surfaced. |
 >
 > Without the prerequisite, `listCursors` / `readChanges` will surface a
 > portable `UNSUPPORTED_CAPABILITY(stream_not_enabled)` error.
@@ -180,12 +185,12 @@ Once the emulator is running (either path above), open the Data Explorer in
 your browser:\
 <https://localhost:8081/_explorer/index.html>
 
-#### 3. No manual database / container needed
+#### 3. Prepare the database and container externally
 
-Unlike the Todo App sample, you do **not** need to pre-create the database or
-container in Data Explorer. The samples call `ensureDatabase()` /
-`ensureContainer()` (with an explicit AVAD `ChangeFeedPolicy` for the emulator)
-on startup, so a fresh emulator works out of the box.
+Create the exact configured database and container with `/partitionKey` and the
+required AVAD configuration using provider tooling. A fresh emulator is not a
+ready fixture. Neither the sample nor the pinned SDK provisions it, and preparing
+it does not enable the currently disabled Change Feed capability.
 
 #### 4. Emulator connection details (already in `change-feed-cosmos.properties`)
 
@@ -216,12 +221,11 @@ development.
 docker run -p 8000:8000 amazon/dynamodb-local
 ```
 
-#### 2. No manual table needed
+#### 2. Prepare the table and stream externally
 
-The samples call `ensureContainer()` (which creates the
-`local__change-feed-demo` table) and then enable a `NEW_AND_OLD_IMAGES`
-DynamoDB Stream on it automatically — so a fresh DynamoDB Local works out of
-the box.
+Create `local__change-feed-demo` with String `partitionKey` (HASH) and `sortKey`
+(RANGE), and enable a `NEW_AND_OLD_IMAGES` stream using provider tooling.
+The samples never create the table or enable/alter a stream.
 
 #### 3. Connection details (already in `change-feed-dynamo.properties`)
 
@@ -288,9 +292,8 @@ az cosmosdb show --name "$COSMOS_ACCOUNT" -g "$COSMOS_RG" --query backupPolicy.t
 > `az cosmosdb update --backup-policy-type Continuous`. Note that the switch
 > is **one-way** — you cannot revert to Periodic.
 
-> **Don't need to create the database / container ahead of time** — the
-> samples call `ensureDatabase()` / `ensureContainer()` on startup. On a
-> CB-enabled account a plain container is enough; AVAD is automatic.
+> **Create the database/container ahead of time.** Use the exact configured names
+> and `/partitionKey`. No SDK/sample provisioning or automatic repair runs.
 
 #### Step 2 — Create the properties file
 
@@ -348,13 +351,12 @@ Setup is complete. To build, run, and later clean up, see
 
 ### DynamoDB Cloud Setup
 
-> Run against a real AWS account. The sample creates the table and enables a
-> `NEW_AND_OLD_IMAGES` DynamoDB Stream automatically — you do not need to create
-> the table or stream by hand.
+> Prepare the table and `NEW_AND_OLD_IMAGES` stream externally before any future
+> feed-capable run. The current SDK still disables Change Feed.
 
 #### Step 1 — Configure AWS credentials
 
-The SDK and the sample's stream-provisioning helper both use the default AWS
+The SDK uses the default AWS
 credential provider chain. Make sure credentials resolve and the identity is
 valid before running.
 
@@ -502,8 +504,8 @@ Total events observed: 3
 
 ### Run against DynamoDB Local
 
-Point `-Dmulticlouddb.config` at `change-feed-dynamo.properties`. The samples
-create the table and enable a `NEW_AND_OLD_IMAGES` stream automatically.
+Point `-Dmulticlouddb.config` at `change-feed-dynamo.properties`. The table and
+`NEW_AND_OLD_IMAGES` stream must already exist; this pin stops at the capability gate.
 
 **One-shot demo:**
 
@@ -871,7 +873,7 @@ multiclouddb.database=multiclouddb-sdk-for-java-changefeed
 |------|-----------|
 | **Account setup** | No account-level change needed |
 | **Properties file** | Set `multiclouddb.changefeed.retentionDays=7` (or desired days) |
-| **How it works** | The SDK creates the container with an explicit AVAD `ChangeFeedPolicy`. Retention = value you specify. |
+| **Resource setup** | External operator responsibility. The current SDK neither creates containers nor supports extended retention. |
 | **Which samples** | Use `ChangeFeedExtendedRetentionSample` to enable and verify extended retention. |
 
 ```properties
@@ -892,12 +894,11 @@ multiclouddb.changefeed.retentionDays=7
 
 | Provider | `Capability.EXTENDED_CHANGE_FEED_HISTORY` | What this sample prints |
 |----------|---------------------------------------------|--------------------------|
-| **Azure Cosmos DB** | Supported | Builds client with extended retention, provisions container, runs data-plane reads with cursor persistence. |
+| **Azure Cosmos DB** | Currently unsupported | Rejects extended-retention configuration; no resource provisioning. |
 | **Amazon DynamoDB** | Unsupported (Streams fixed at 24h) | The sample exits early — use `ChangeFeedSample` / `ChangeFeedWatcherSample` within the 24h baseline. |
 
-> **This sample performs a full data-plane round-trip** — it provisions a
-> container, writes test items, and consumes change events using
-> multi-threaded cursor readers.
+> The retained data-plane walkthrough writes test items and consumes events from
+> pre-created resources, but it is unreachable while the SDK disables the capability.
 
 ### Running `ChangeFeedExtendedRetentionSample`
 
@@ -961,14 +962,14 @@ ChangeFeedWatcherSample for the 24h-baseline data-plane demo.
 
 ## Provisioning Model — Why Continuous Backup Matters
 
-Pull-mode change feed in AVAD mode needs different provisioning depending on the
-target. The samples auto-select the correct path based on the configured
-endpoint:
+Pull-mode change feed in AVAD mode needs provider-specific setup performed by an
+external operator. Endpoint classification only labels emulator/live mode; it
+never triggers provisioning:
 
 | Environment | Provisioning | Why |
 |-------------|--------------|-----|
-| **Live Cosmos** (CB enabled) | Plain `ensureContainer()` — no `ChangeFeedPolicy` | When Continuous Backup is on, the AVAD change feed is **available automatically on every container**. Setting an explicit `ChangeFeedPolicy.retentionDuration` is rejected by the service. |
-| **Cosmos emulator** | Pre-provisions container with `ChangeFeedPolicy.createAllVersionsAndDeletesPolicy(Duration.ofMinutes(10))` via a one-shot Cosmos SDK client | The emulator does not support Continuous Backup, so AVAD must be opted into per-container. 10 minutes is the emulator's hard ceiling for AVAD retention. |
+| **Live Cosmos** (CB enabled) | Prepare database/container externally | When Continuous Backup is on, AVAD is available on containers. Explicit retention policies can be rejected by the service. |
+| **Cosmos emulator** | Prepare an AVAD container externally | The emulator has no Continuous Backup; use its supported per-container retention (historically 10 minutes). |
 
 Verify a live account has CB enabled:
 
@@ -1014,16 +1015,9 @@ partitions and then scale it back down to save cost — the partitions
 
 ### Quick setup: 3 partitions on the emulator
 
-Uncomment and set `multiclouddb.throughput=30000` in
-`change-feed-cosmos.properties`:
-
-```properties
-multiclouddb.throughput=30000
-```
-
-Then run `ChangeFeedSample` or `ChangeFeedWatcherSample` — the provisioning
-step will create the container with 30,000 RU/s (3 physical partitions).
-The sample output will show:
+Prepare/size the container externally using emulator tooling.
+`multiclouddb.throughput` is no longer consumed by the samples.
+The following output is historical, not expected on the disabled current pin:
 
 ```
 Discovered 3 partition cursor(s) at the live tip.
@@ -1032,15 +1026,8 @@ Discovered 3 partition cursor(s) at the live tip.
   cursor-2: eyJ0eXBlIj…
 ```
 
-> **Note:** `createContainerIfNotExists` is a no-op if the container already
-> exists. If you previously ran with the default throughput, **delete the
-> container first** (via the emulator UI or the Azure Portal) so it gets
-> recreated with the higher throughput:
->
-> ```
-> # Emulator UI: https://localhost:8081/_explorer/index.html
-> # Delete the database 'multiclouddb-sdk-for-java-changefeed', then re-run.
-> ```
+> Restarting the sample does not create, recreate or resize a container.
+> Never delete a shared fixture to follow this historical walkthrough.
 
 ### Quick setup: 3 partitions on a live Cosmos account
 
@@ -1194,7 +1181,9 @@ supports starting *from now* or *from a checkpoint*, never from a specific
 point in time or the beginning of the container — see
 [Change feed modes](https://learn.microsoft.com/azure/cosmos-db/change-feed-modes)).
 
-Fix: ensure `azure-cosmos.version` in `pom.xml` is **≥ 4.81.0** and rebuild:
+For an older SDK, select a compatible SDK revision and rebuild. Do not add an
+unshaded Cosmos dependency: the current providers own their native SDK versions.
+The current pin disables Change Feed regardless of native version:
 
 ```bash
 mvn -q -DskipTests clean package
@@ -1217,22 +1206,19 @@ Cosmos to this error code. Verify CB is on with the
 
 ### `BadRequest: Retention duration is greater than the maximum allowed value` on the emulator
 
-The Cosmos emulator caps AVAD retention at **10 minutes**. The sample already
-uses `Duration.ofMinutes(10)` for the emulator path; if you forked the code,
-keep that ceiling.
+Historically the Cosmos emulator caps AVAD retention at **10 minutes**.
+Apply supported retention during external setup; the sample never sets it.
 
 ### `UNSUPPORTED_CAPABILITY(stream_not_enabled)` on DynamoDB
 
-The table exists but has no DynamoDB Stream. The samples enable a
-`NEW_AND_OLD_IMAGES` stream automatically after `ensureContainer`; if you see
-this, you likely pre-created the table without a stream, or pointed the sample
-at a table that wasn't provisioned by it. Enable a stream on the table:
+The table exists but has no DynamoDB Stream. A separately authorized operator
+must enable a `NEW_AND_OLD_IMAGES` stream; the sample does not alter tables:
 
 ```bash
 aws dynamodb update-table --table-name local__change-feed-demo --endpoint-url http://localhost:8000 --region us-east-1 --stream-specification StreamEnabled=true,StreamViewType=NEW_AND_OLD_IMAGES
 ```
 
-…or let the sample create the table for you. Note that only changes committed
+The table must already exist. Note that only changes committed
 *after* the stream is enabled are surfaced.
 
 ### Watcher prints `Discovered 0 partition cursor(s)`

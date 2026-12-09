@@ -78,7 +78,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   # multiclouddb.changefeed.retentionDays=7
  *   #
  *   # On CB accounts, OMIT this property — retention is automatic from
- *   # the backup tier. Setting it will cause a provisioning error.
+ *   # the backup tier. The current SDK rejects extended-retention configuration.
  * </pre>
  *
  * <h3>Account-level setup (Cosmos DB)</h3>
@@ -216,9 +216,8 @@ public class ChangeFeedExtendedRetentionSample {
     }
 
     /**
-     * Build client with extended retention, provision container, and run
-     * data-plane reads. Uses a plain client for provisioning (to avoid CB
-     * conflicts), then the extended-retention client for reading.
+     * Build a client with extended retention and read from externally prepared
+     * resources. The current SDK rejects this unsupported retention configuration.
      */
     private static void runWithExtendedRetention(ConfigLoader.AppConfig appConfig,
                                                  MulticloudDbClientConfig sdkConfig,
@@ -247,22 +246,13 @@ public class ChangeFeedExtendedRetentionSample {
             }
         }
 
-        // Step 2: Provision container using a plain client (no extended retention)
-        // On CB accounts, AVAD is automatic — setting explicit retention is rejected.
-        // On non-CB accounts, ensureContainer creates a plain container.
         String database = appConfig.property("multiclouddb.database", DEFAULT_DATABASE);
         ResourceAddress address = new ResourceAddress(database, DEFAULT_COLLECTION);
 
-        System.out.println("--- Provisioning '" + database + "/" + DEFAULT_COLLECTION + "' ---");
-        try (MulticloudDbClient provisionClient = MulticloudDbClientFactory.create(
-                appConfig.sdkWithoutExtendedRetention())) {
-            provisionClient.ensureDatabase(database);
-            provisionClient.ensureContainer(address);
-        }
-        System.out.println("  Container ready.");
+        System.out.println("--- Using pre-created resources '" + database + "/" + DEFAULT_COLLECTION + "' ---");
         System.out.println();
 
-        // Step 3: Check for saved cursors → resume mode or fresh mode
+        // Step 2: Check for saved cursors → resume mode or fresh mode
         Path cursorPath = Paths.get(CURSOR_FILE);
         try (MulticloudDbClient client = MulticloudDbClientFactory.create(sdkConfig)) {
             if (Files.exists(cursorPath)) {

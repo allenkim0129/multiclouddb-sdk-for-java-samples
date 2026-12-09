@@ -5,7 +5,7 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
-$Sha = '4f60e354b87d0dadb67f5eb27c577525d0e05572'
+$Sha = 'e8d16082f4551e2b3b044921ec7f2b8ee494eb02'
 $Sdk = Join-Path $Root ".local/sdk-$Sha"
 $Repo = Join-Path $Root ".local/m2-$Sha"
 $Upstream = 'https://github.com/microsoft/multiclouddb-sdk-for-java.git'

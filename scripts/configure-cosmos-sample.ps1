@@ -51,10 +51,10 @@ if ($Load) {
     }
     Assert-Settings $settings
 } else {
-    Write-Host 'Choose a test database prefix. Each run creates a unique DB with suffix -pojo-<UUID>.'
+    Write-Host 'Choose an existing isolated test database and container. The sample never provisions resources.'
     $settings = [pscustomobject]@{
         endpoint = (Read-Host 'Cosmos HTTPS endpoint').Trim()
-        database = (Read-Host 'Test database prefix').Trim()
+        database = (Read-Host 'Existing test database name').Trim()
         collection = (Read-Host 'Test container (collection) name').Trim()
         runPrefix = 'pojo-test'
     }

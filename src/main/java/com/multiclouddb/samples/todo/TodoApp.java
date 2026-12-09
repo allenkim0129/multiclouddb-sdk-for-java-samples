@@ -337,8 +337,7 @@ public class TodoApp {
 
         MulticloudDbClient client = MulticloudDbClientFactory.create(config);
 
-        System.out.println("  Provisioning resources...");
-        client.provisionSchema(Map.of(DATABASE, List.of(COLLECTION)));
+        System.out.println("  Using pre-created resources: " + DATABASE + "/" + COLLECTION);
 
         TodoApp app = new TodoApp(client);
         app.startServer(port);

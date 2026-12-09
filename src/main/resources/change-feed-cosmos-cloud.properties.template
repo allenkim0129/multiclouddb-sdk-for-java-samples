@@ -15,8 +15,9 @@
 #
 #  REQUIRED: Cosmos account must have Continuous Backup enabled (any tier).
 #  When CB is on, the All-Versions-and-Deletes (AVAD) change feed is available
-#  automatically on every container — the sample creates a plain container and
-#  reads in AVAD mode. Verify with:
+#  automatically on every container. Prepare the database/container externally.
+#  The current pinned SDK disables Change Feed; setup does not bypass its gate.
+#  Verify backup mode with:
 #    az cosmosdb show --name <account> -g <rg> --query backupPolicy.type -o tsv
 #  Expect: Continuous
 #
@@ -38,13 +39,7 @@ multiclouddb.connection.endpoint=<REPLACE_ME_ENDPOINT>
 multiclouddb.connection.key=<REPLACE_ME_PRIMARY_KEY>
 # The PR SDK selects Gateway/HTTP2 itself and rejects connectionMode.
 
-# --- Throughput (optional, emulator only) ------------------------------------
-# On the emulator the sample creates the container via the Cosmos SDK. Set
-# this to ≥ 30000 to get 3+ physical partitions → 3+ change-feed cursors.
-# On a live account the container is created via ensureContainer() (portable
-# API) and throughput is controlled in the Azure Portal or via CLI:
-#   az cosmosdb sql container throughput update --throughput 30000 ...
-# multiclouddb.throughput=30000
+# Set throughput externally using provider tooling, not sample properties.
 
 # --- Extended Retention (ChangeFeedExtendedRetentionSample only) -------------
 #
@@ -70,8 +65,8 @@ multiclouddb.connection.key=<REPLACE_ME_PRIMARY_KEY>
 #
 #   Periodic Backup (non-CB) account:
 #     Account setup: No account-level change needed.
-#     Behavior:      The SDK creates the container with an explicit AVAD
-#                    ChangeFeedPolicy. Retention = the value you specify below.
+#     Resource setup is external; the SDK does not create containers or policies.
+#     The current pin rejects extended-retention configuration on all providers.
 #
 # Set the number of days for extended retention
 # (only needed for ChangeFeedExtendedRetentionSample on Periodic Backup accounts):
