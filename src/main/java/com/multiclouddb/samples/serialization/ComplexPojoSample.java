@@ -19,16 +19,21 @@ import com.multiclouddb.api.MulticloudDbClientFactory;
 import com.multiclouddb.api.MulticloudDbException;
 import com.multiclouddb.api.MulticloudDbKey;
 import com.multiclouddb.api.OperationDiagnostics;
+import com.multiclouddb.api.OperationResponse;
+import com.multiclouddb.api.QueryPage;
 import com.multiclouddb.api.QueryRequest;
 import com.multiclouddb.api.ResourceAddress;
+import com.multiclouddb.api.ResourceConsumption;
 import com.multiclouddb.samples.ConfigLoader;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /** Order -> Jackson Map -> public SDK -> Map -> Order, using a configured Cosmos/Dynamo test target. */
@@ -110,7 +115,8 @@ public final class ComplexPojoSample {
         System.out.println("RESOURCE database=" + database + " collection=" + collection);
         System.out.println("RESOURCE mode=" + (existingResources
                 ? "existing (no provisioning or resource deletion)" : "new per-run resources"));
-        System.out.println("DOCUMENT partitionKey=" + runId + " ids=jackson-baseline,jackson-paid");
+        System.out.println("DOCUMENT partitionKey=" + runId
+                + " ids=jackson-baseline,jackson-paid,jackson-paid-2,jackson-paid-3,jackson-paid-4,jackson-new");
         if (provider.equals("cosmos")) {
             System.out.println("AUTH requested=" + (entra ? "entra (DefaultAzureCredential; account key excluded)" : "key"));
         }
@@ -120,7 +126,8 @@ public final class ComplexPojoSample {
             // Report the generated resource names, never account credentials.
             System.err.println("Inspect this run's database=" + database + " collection=" + collection);
             System.err.println("Document keys if writes were attempted: "
-                    + runId + "/jackson-baseline, " + runId + "/jackson-paid");
+                    + "partitionKey=" + runId
+                    + " ids=jackson-baseline,jackson-paid,jackson-paid-2,jackson-paid-3,jackson-paid-4,jackson-new");
             throw failure;
         }
 
@@ -135,9 +142,9 @@ public final class ComplexPojoSample {
 
         // Existing fixtures must already have the required schema; never ensure or create them.
         if (!existingResources) {
-            var databaseResponse = client.ensureDatabase(address.database());
+            OperationResponse<Void> databaseResponse = client.ensureDatabase(address.database());
             System.out.println("DIAGNOSTICS ensureDatabase " + diagnosticsSummary(databaseResponse.diagnostics()));
-            var containerResponse = client.ensureContainer(address);
+            OperationResponse<Void> containerResponse = client.ensureContainer(address);
             System.out.println("DIAGNOSTICS ensureContainer " + diagnosticsSummary(containerResponse.diagnostics()));
             System.out.println("PASS initialize database and container/table");
         }
@@ -149,11 +156,12 @@ public final class ComplexPojoSample {
         Order original = createOrder(runId, 1);
         Map<String, Object> document = MAPPER.convertValue(original, MAP_TYPE);
 
-        // A failed/ambiguous create must not trigger deletion of a possibly pre-existing document.
-        var createResponse = client.create(address, key, document);
-
-        // Enter the cleanup scope only after create succeeds.
+        List<MulticloudDbKey> createdKeys = new ArrayList<>();
+        Map<String, Order> expectedMatchingOrders = new LinkedHashMap<>();
         try {
+            // Record ownership only after create returns successfully, never after an ambiguous failure.
+            OperationResponse<Void> createResponse = client.create(address, key, document);
+            createdKeys.add(key);
             System.out.println("DIAGNOSTICS create baseline " + diagnosticsSummary(createResponse.diagnostics()));
             System.out.println("PASS create");
 
@@ -163,110 +171,152 @@ public final class ComplexPojoSample {
             paidOrder.setStatus(Order.Status.PAID);
             MulticloudDbKey paidKey = MulticloudDbKey.of(runId, "jackson-paid");
             Map<String, Object> paidDocument = MAPPER.convertValue(paidOrder, MAP_TYPE);
-            var paidCreateResponse = client.create(address, paidKey, paidDocument);
+            OperationResponse<Void> paidCreateResponse = client.create(address, paidKey, paidDocument);
+            createdKeys.add(paidKey);
+            expectedMatchingOrders.put(paidOrder.getOrderId(), paidOrder);
+            System.out.println("DIAGNOSTICS create PAID order " + diagnosticsSummary(paidCreateResponse.diagnostics()));
+            System.out.println("PASS create second order (PAID)");
 
-            try {
-                System.out.println("DIAGNOSTICS create PAID order " + diagnosticsSummary(paidCreateResponse.diagnostics()));
-                System.out.println("PASS create second order (PAID)");
-
-                // Both documents exist. This key selects only the first order, not the PAID order.
-                var readResponse = client.read(address, key);
-                OperationDiagnostics readDiagnostics = readResponse.diagnostics();
-                System.out.println("DIAGNOSTICS read after create " + diagnosticsSummary(readDiagnostics));
-                DocumentResult readResult = readResponse.result();
-                check(readResult != null, "Document not found after create");
-                Map<String, Object> returned = readResult.document();
-                Map<String, Object> payload = payload(returned);
-                checkEquals("read vs original", document, payload);
-                Order restored = MAPPER.convertValue(payload, Order.class);
-                checkEquals("restored POJO", original, restored);
-
-                // Serialize the modified POJO, but send only the fields we intend to change.
-                restored.setStatus(Order.Status.PAID);
-                restored.setRevision(2);
-                restored.setNote("Paid via POJO");
-                Map<String, Object> updatedDocument = MAPPER.convertValue(restored, MAP_TYPE);
-                Map<String, Object> pojoFields = Map.of(
-                        "status", updatedDocument.get("status"),
-                        "revision", updatedDocument.get("revision"),
-                        "note", updatedDocument.get("note"));
-                var updateResponse = client.update(address, key, pojoFields);
-                OperationDiagnostics updateDiagnostics = updateResponse.diagnostics();
-                System.out.println("DIAGNOSTICS partial update from POJO " + diagnosticsSummary(updateDiagnostics));
-
-                var updateReadResponse = client.read(address, key);
-                System.out.println("DIAGNOSTICS read after POJO update " + diagnosticsSummary(updateReadResponse.diagnostics()));
-                DocumentResult updateResult = updateReadResponse.result();
-                check(updateResult != null, "Document not found after POJO update");
-                Map<String, Object> afterUpdate = updateResult.document();
-                checkEquals("partial update preserves omitted fields", updatedDocument, payload(afterUpdate));
-                Order restoredUpdate = MAPPER.convertValue(payload(afterUpdate), Order.class);
-                checkEquals("restored updated POJO", restored, restoredUpdate);
-
-                // A direct field Map needs no pre-read. Null is stored, not removed.
-                // The labels Map replaces that entire field, so its old region entry disappears.
-                Map<String, Object> mapFields = new LinkedHashMap<>();
-                mapFields.put("note", null);
-                mapFields.put("revision", 3);
-                mapFields.put("labels", Map.of("channel", "direct-map"));
-                mapFields.put("processingStage", "ready");
-                var mapUpdateResponse = client.update(address, key, mapFields);
-                System.out.println("DIAGNOSTICS partial update from Map " + diagnosticsSummary(mapUpdateResponse.diagnostics()));
-
-                var mapReadResponse = client.read(address, key);
-                System.out.println("DIAGNOSTICS read after Map update " + diagnosticsSummary(mapReadResponse.diagnostics()));
-                DocumentResult mapUpdateResult = mapReadResponse.result();
-                check(mapUpdateResult != null, "Document not found after Map update");
-                Map<String, Object> afterMapUpdate = mapUpdateResult.document();
-                // This merge builds only the expected readback; it is never sent as an update.
-                Map<String, Object> expectedMap = new LinkedHashMap<>(updatedDocument);
-                expectedMap.putAll(mapFields);
-                checkEquals("partial update stores null and replaces nested Map", expectedMap, payload(afterMapUpdate));
-
-                // Full create-or-replace uses upsert, not update (NEW, revision 4).
-                // The Map-only processingStage field is absent from this fresh Order and is removed.
-                Order fullOrder = createOrder(runId, 4);
-                Map<String, Object> fullDocument = MAPPER.convertValue(fullOrder, MAP_TYPE);
-                var upsertResponse = client.upsert(address, key, fullDocument);
-                System.out.println("DIAGNOSTICS full upsert " + diagnosticsSummary(upsertResponse.diagnostics()));
-                var upsertReadResponse = client.read(address, key);
-                System.out.println("DIAGNOSTICS read after upsert " + diagnosticsSummary(upsertReadResponse.diagnostics()));
-                DocumentResult upsertResult = upsertReadResponse.result();
-                check(upsertResult != null, "Document not found after upsert");
-                checkEquals("upsert replaces the full document", fullDocument, payload(upsertResult.document()));
-
-                // Query PAID orders only: return the second order, not the NEW order.
-                List<Map<String, Object>> rows = new ArrayList<>();
-                String token = null;
-                int pages = 0;
-
-                // Fetch each page once. Continuation tokens mean more pages, not retries.
-                do {
-                    QueryRequest request = QueryRequest.builder().partitionKey(runId)
-                            .expression("status = @status").parameters(Map.of("status", "PAID"))
-                            .maxPageSize(2).continuationToken(token).build();
-                    var page = client.query(address, request);
-                    OperationDiagnostics diagnostics = page.diagnostics();
-                    System.out.println("DIAGNOSTICS query page=" + (pages + 1) + " " + diagnosticsSummary(diagnostics));
-                    rows.addAll(page.items());
-                    token = page.continuationToken();
-                    check(++pages < 10 || token == null, "Query page budget exceeded");
-                } while (token != null);
-
-                checkEquals("query PAID order count (excluding NEW)", 1, rows.size());
-                Map<String, Object> row = rows.get(0);
-                checkEquals("query vs PAID order", paidDocument, payload(row));
-                Order queried = MAPPER.convertValue(payload(row), Order.class);
-                checkEquals("restored query POJO", paidOrder, queried);
-            } finally {
-                // This scope is entered only after the second create succeeds.
-                var paidDeleteResponse = client.delete(address, paidKey);
-                System.out.println("DIAGNOSTICS delete PAID order " + diagnosticsSummary(paidDeleteResponse.diagnostics()));
+            // Four more orders make the final query select four PAID orders and exclude two NEW orders.
+            for (String seedId : List.of("jackson-paid-2", "jackson-paid-3", "jackson-paid-4", "jackson-new")) {
+                Order seedOrder = createOrder(runId, 1);
+                seedOrder.setOrderId("synthetic-order-" + seedId);
+                seedOrder.setStatus(seedId.equals("jackson-new") ? Order.Status.NEW : Order.Status.PAID);
+                MulticloudDbKey seedKey = MulticloudDbKey.of(runId, seedId);
+                Map<String, Object> seedDocument = MAPPER.convertValue(seedOrder, MAP_TYPE);
+                OperationResponse<Void> seedResponse = client.create(address, seedKey, seedDocument);
+                createdKeys.add(seedKey);
+                System.out.println("DIAGNOSTICS create " + seedId + " " + diagnosticsSummary(seedResponse.diagnostics()));
+                if (seedOrder.getStatus() == Order.Status.PAID) {
+                    expectedMatchingOrders.put(seedOrder.getOrderId(), seedOrder);
+                }
             }
+            System.out.println("PASS create six orders");
+
+            // All six documents exist. This key selects only the first order.
+            OperationResponse<DocumentResult> readResponse = client.read(address, key);
+            OperationDiagnostics readDiagnostics = readResponse.diagnostics();
+            System.out.println("DIAGNOSTICS read after create " + diagnosticsSummary(readDiagnostics));
+            DocumentResult readResult = readResponse.result();
+            check(readResult != null, "Document not found after create");
+            Map<String, Object> returned = readResult.document();
+            Map<String, Object> payload = payload(returned);
+            checkEquals("read vs original", document, payload);
+            Order restored = MAPPER.convertValue(payload, Order.class);
+            checkEquals("restored POJO", original, restored);
+
+            // Serialize the modified POJO, but send only the fields we intend to change.
+            restored.setStatus(Order.Status.PAID);
+            restored.setRevision(2);
+            restored.setNote("Paid via POJO");
+            Map<String, Object> updatedDocument = MAPPER.convertValue(restored, MAP_TYPE);
+            Map<String, Object> pojoFields = Map.of(
+                    "status", updatedDocument.get("status"),
+                    "revision", updatedDocument.get("revision"),
+                    "note", updatedDocument.get("note"));
+            OperationResponse<Void> updateResponse = client.update(address, key, pojoFields);
+            OperationDiagnostics updateDiagnostics = updateResponse.diagnostics();
+            System.out.println("DIAGNOSTICS partial update from POJO " + diagnosticsSummary(updateDiagnostics));
+
+            OperationResponse<DocumentResult> updateReadResponse = client.read(address, key);
+            System.out.println("DIAGNOSTICS read after POJO update " + diagnosticsSummary(updateReadResponse.diagnostics()));
+            DocumentResult updateResult = updateReadResponse.result();
+            check(updateResult != null, "Document not found after POJO update");
+            Map<String, Object> afterUpdate = updateResult.document();
+            checkEquals("partial update preserves omitted fields", updatedDocument, payload(afterUpdate));
+            Order restoredUpdate = MAPPER.convertValue(payload(afterUpdate), Order.class);
+            checkEquals("restored updated POJO", restored, restoredUpdate);
+
+            // A direct field Map needs no pre-read. Null is stored, not removed.
+            // The labels Map replaces that entire field, so its old region entry disappears.
+            Map<String, Object> mapFields = new LinkedHashMap<>();
+            mapFields.put("note", null);
+            mapFields.put("revision", 3);
+            mapFields.put("labels", Map.of("channel", "direct-map"));
+            mapFields.put("processingStage", "ready");
+            OperationResponse<Void> mapUpdateResponse = client.update(address, key, mapFields);
+            System.out.println("DIAGNOSTICS partial update from Map " + diagnosticsSummary(mapUpdateResponse.diagnostics()));
+
+            OperationResponse<DocumentResult> mapReadResponse = client.read(address, key);
+            System.out.println("DIAGNOSTICS read after Map update " + diagnosticsSummary(mapReadResponse.diagnostics()));
+            DocumentResult mapUpdateResult = mapReadResponse.result();
+            check(mapUpdateResult != null, "Document not found after Map update");
+            Map<String, Object> afterMapUpdate = mapUpdateResult.document();
+            // This merge builds only the expected readback; it is never sent as an update.
+            Map<String, Object> expectedMap = new LinkedHashMap<>(updatedDocument);
+            expectedMap.putAll(mapFields);
+            checkEquals("partial update stores null and replaces nested Map", expectedMap, payload(afterMapUpdate));
+
+            // Full create-or-replace uses upsert, not update (NEW, revision 4).
+            // The Map-only processingStage field is absent from this fresh Order and is removed.
+            Order fullOrder = createOrder(runId, 4);
+            Map<String, Object> fullDocument = MAPPER.convertValue(fullOrder, MAP_TYPE);
+            OperationResponse<Void> upsertResponse = client.upsert(address, key, fullDocument);
+            System.out.println("DIAGNOSTICS full upsert " + diagnosticsSummary(upsertResponse.diagnostics()));
+            OperationResponse<DocumentResult> upsertReadResponse = client.read(address, key);
+            System.out.println("DIAGNOSTICS read after upsert " + diagnosticsSummary(upsertReadResponse.diagnostics()));
+            DocumentResult upsertResult = upsertReadResponse.result();
+            check(upsertResult != null, "Document not found after upsert");
+            checkEquals("upsert replaces the full document", fullDocument, payload(upsertResult.document()));
+
+            // Scope by this run's partition and status; maxPageSize is not a total result limit.
+            Set<String> matchedOrderIds = new LinkedHashSet<>();
+            String token = null;
+            int pages = 0;
+
+            // Fetch each page once. Continuation tokens mean more pages, not retries.
+            do {
+                QueryRequest request = QueryRequest.builder().partitionKey(runId)
+                        .expression("status = @status").parameters(Map.of("status", "PAID"))
+                        .maxPageSize(2).continuationToken(token).build();
+                QueryPage page = client.query(address, request);
+                OperationDiagnostics diagnostics = page.diagnostics();
+                System.out.println("DIAGNOSTICS query page=" + (pages + 1) + " " + diagnosticsSummary(diagnostics));
+                List<Map<String, Object>> pageItems = page.items();
+                List<String> pageOrderIds = new ArrayList<>();
+                for (Map<String, Object> row : pageItems) {
+                    Map<String, Object> queryPayload = payload(row);
+                    String orderId = queryPayload.get("orderId") instanceof String id ? id : null;
+                    check(expectedMatchingOrders.containsKey(orderId), "Query returned an unexpected order ID");
+                    check(matchedOrderIds.add(orderId), "Query returned a duplicate order ID");
+                    Order expectedOrder = expectedMatchingOrders.get(orderId);
+                    Map<String, Object> expectedDocument = MAPPER.convertValue(expectedOrder, MAP_TYPE);
+                    checkEquals("query vs PAID order", expectedDocument, queryPayload);
+                    Order queried = MAPPER.convertValue(queryPayload, Order.class);
+                    checkEquals("restored query POJO", expectedOrder, queried);
+                    pageOrderIds.add(orderId);
+                }
+                token = page.continuationToken();
+                int totalMatched = matchedOrderIds.size();
+                System.out.println("QUERY page=" + (++pages) + " itemCount=" + pageItems.size()
+                        + " orderIds=" + pageOrderIds + " nextTokenPresent=" + (token != null)
+                        + " totalMatched=" + totalMatched);
+                check(pages < 10 || token == null, "Query page budget exceeded");
+            } while (token != null);
+
+            check(matchedOrderIds.equals(expectedMatchingOrders.keySet()),
+                    "Query matching ID set differs from the four expected PAID orders");
+            System.out.println("PASS query totalMatched=" + matchedOrderIds.size() + " excluded=2 pages=" + pages);
         } finally {
-            // Delete our document even if a read, write or comparison fails.
-            var deleteResponse = client.delete(address, key);
-            System.out.println("DIAGNOSTICS delete baseline " + diagnosticsSummary(deleteResponse.diagnostics()));
+            // Attempt every confirmed-created key, even when another deletion fails.
+            RuntimeException cleanupFailure = null;
+            for (int index = createdKeys.size() - 1; index >= 0; index--) {
+                MulticloudDbKey createdKey = createdKeys.get(index);
+                try {
+                    OperationResponse<Void> deleteResponse = client.delete(address, createdKey);
+                    System.out.println("DIAGNOSTICS delete " + createdKey.sortKey()
+                            + " " + diagnosticsSummary(deleteResponse.diagnostics()));
+                } catch (RuntimeException failure) {
+                    if (cleanupFailure == null) {
+                        cleanupFailure = failure;
+                    } else {
+                        cleanupFailure.addSuppressed(failure);
+                    }
+                }
+            }
+            if (cleanupFailure != null) {
+                throw cleanupFailure;
+            }
         }
 
         System.out.println("PASS delete");
@@ -362,7 +412,7 @@ public final class ComplexPojoSample {
         }
 
         // Show the public fields, not native diagnostics or token contents.
-        var consumption = diagnostics.consumption();
+        ResourceConsumption consumption = diagnostics.consumption();
         return "diagnostics{provider=" + (diagnostics.provider() == null ? null : diagnostics.provider().id())
                 + ", operation=" + safeIdentifier(diagnostics.operation())
                 + ", startTime=" + diagnostics.startTime()

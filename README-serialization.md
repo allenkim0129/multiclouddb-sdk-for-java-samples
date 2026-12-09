@@ -55,9 +55,12 @@ remain separate decisions.
 | `java/com/multiclouddb/samples/serialization/Order.java` | Mutable POJOs with getters/setters: order, customer/address, line items and enum |
 | `java/com/multiclouddb/samples/serialization/ComplexPojoSample.java` | Edit the `ORDER_JSON` text block at the top; direct Jackson mapping and public SDK create/read/update/upsert/query/delete workflow |
 
-The sample uses **two complex orders derived from one JSON input with Jackson (one run)**.
-Both are created before the first read, in the same run partition: `jackson-baseline`
-starts as `NEW`, while `jackson-paid` has a distinct order ID and status `PAID`.
+The sample uses **six complex orders derived from one JSON input with Jackson (one run)**.
+All are created before the first read, in the same UUID run partition.
+`jackson-baseline` starts as `NEW` and returns to `NEW` after the CRUD walkthrough.
+`jackson-paid`, `jackson-paid-2`, `jackson-paid-3` and `jackson-paid-4` have distinct
+business order IDs and status `PAID`; `jackson-new` remains `NEW`.
+The final filtered query must return exactly the four PAID orders, excluding both NEW orders.
 The purpose is complex POJO mapping and public SDK CRUD/query. The order contains a nested
 customer/address, `List<LineItem>`, string and nullable Maps, enum, nanosecond
 `Instant`, `LocalDate`, null `note`/`giftMessage`, deliberately **absent** `coupon`,
@@ -198,7 +201,7 @@ inclusion behavior. Mapping uses Jackson directly, beside the SDK calls:
 ```java
 Map<String, Object> document = MAPPER.convertValue(original, MAP_TYPE);
 client.create(address, key, document);
-var readResponse = client.read(address, key);
+OperationResponse<DocumentResult> readResponse = client.read(address, key);
 DocumentResult result = readResponse.result(); // null when the document is missing
 OperationDiagnostics diagnostics = readResponse.diagnostics();
 // After checking result and removing provider-owned fields:
@@ -463,26 +466,33 @@ Fixture contract:
 - Dynamo uses an already-created table named **`<database>__<collection>`**,
   with String `partitionKey` hash key and String `sortKey` range key.
 - Each run always generates a new UUID and appends it to `multiclouddb.runPrefix`.
-  This unique value is the document partition key and query scope. The two
-  document IDs/sort keys are `jackson-baseline` and `jackson-paid`; their full
+  This unique value is the document partition key and query scope. The six
+  document IDs/sort keys are `jackson-baseline`, `jackson-paid`, `jackson-paid-2`,
+  `jackson-paid-3`, `jackson-paid-4` and `jackson-new`; their full
   identities are **UUID partition + ID**, not a globally fixed shared key.
-  The partition and both IDs are printed before any client/data operation.
+  The partition and all six IDs are printed before any client/data operation.
 - Input remains the visible synthetic `ORDER_JSON`. No fixture files or existing
   customer documents are read or imported as input. Reads, writes and query are
-  confined to the generated partition and the two sample keys.
+  confined to the generated partition and the six sample keys.
 
-On the successful path: **2 creates + 4 reads + 2 partial updates + 1 upsert +
-1-10 query-page calls + 2 document deletes = 12-21 public data calls**.
+On the successful path: **6 creates + 4 reads + 2 partial updates + 1 upsert +
+P query-page calls + 6 document deletes = 19 + P public data calls**.
+With four matches and the requested maximum page size of two, at least two
+pages are needed; empty/short pages may require more. The ten-page cap gives
+**21-29 public data calls** for a successful run honoring that page-size bound.
+Default provisioning mode adds two ensure calls (23-31 total); existing mode adds none.
 There are **zero ensure/database/container creation or resource-deletion calls**.
 Capability inspection is local; client setup, native SDK retries and metadata
 requests can add network requests, so these counts are not a native request/cost
 ceiling. Queries use page size 2 and a ten-page cap with no sample polling/retry.
 
-Cleanup deletes only keys whose create returned successfully in this invocation.
-If the first create fails/conflicts, nothing is deleted. If the second fails,
-only the first is deleted. After later failures, both confirmed-created keys are
-attempted in nested finally blocks. Ambiguous failed creates are never blindly
-deleted. Existing documents in other partitions are not selected for deletion.
+Cleanup records keys only after their create returns successfully in this invocation.
+If the first create fails/conflicts, nothing is deleted. If any later create fails,
+only earlier confirmed-created keys are deleted. A finally loop attempts all owned
+keys in reverse creation order, even if a delete fails; cleanup failures are rethrown
+after the other attempts, with subsequent failures suppressed on the first.
+Ambiguous failed creates are never blindly deleted. Existing documents in other
+partitions are not selected for deletion.
 Concurrent modification of this run's exact keys is outside the ownership model:
 do not let other writers use the printed UUID partition.
 
@@ -551,7 +561,7 @@ environment.
 ## Read results and clean up
 
 The sample calls the public SDK:
-**capability check -> ensure database/container (omitted with `--existing`) -> create two orders -> read one by key -> partial POJO-field update -> read -> partial Map update -> read -> full upsert -> read -> query one by status -> delete both documents**.
+**capability check -> ensure database/container (omitted with `--existing`) -> create six orders -> read baseline by key -> partial POJO-field update -> read -> partial Map update -> read -> full upsert -> read -> query four PAID orders across pages -> attempt deletion of every confirmed-created document**.
 It compares reads, queries and restored POJOs to the corresponding original inputs.
 Successful checks print `PASS`; document values are included only in mismatch errors.
 
@@ -582,10 +592,12 @@ readback. The omitted Map-only `processingStage` field disappears, unlike omitte
 fields in a partial update. This is **not** an existing-document-only replacement: upsert can create
 a missing key.
 Point reads use the `jackson-baseline` key and return only that order even though
-both documents exist. The query stays in the same partition and sends
-`status = @status` with `status = PAID` to the SDK. It must return exactly the
-second, `PAID` order and exclude the first, `NEW` order; no client-side status filter
-is used.
+six documents exist. The query sets `partitionKey` to this run's UUID partition
+and sends `status = @status` with `status = PAID` to the SDK. It is not an
+unconditional/container-wide query. There is no client-side status filter: any
+unexpected business order ID, duplicate, changed payload or missing expected ID fails.
+The final matching ID set must equal the four expected PAID order IDs;
+both NEW orders and rows from other runs must be absent. Result order is not assumed.
 Known root provider fields (`id`, keys, Cosmos metadata) are excluded from
 POJO comparison; unexpected application fields still fail.
 
@@ -597,22 +609,31 @@ Point reads call `client.read()` once, without waiting or retrying. Missing or s
 data fails the check immediately. The query block is directly in `exercise`, beside
 the other SDK operations: it builds the request, calls `client.query()`, prints
 diagnostics and follows continuation tokens up to ten pages without waiting or retrying.
-Empty or stale query results fail the subsequent comparisons.
+`maxPageSize(2)` requests at most two results per page; **no `limit(2)` is set**,
+because that would cap total query results rather than demonstrate pagination.
+Do not assume exactly two pages. A short or empty page with a continuation token
+still requires the next call; only a null token ends iteration.
+Each `QUERY` line shows the page number, item count, known synthetic business
+order IDs, `nextTokenPresent`, and cumulative `totalMatched`. It never prints the token
+or full native payload. In the debugger, inspect the explicitly typed `QueryPage page`,
+`pageItems`, `pageOrderIds`, `matchedOrderIds`, `expectedMatchingOrders` and `totalMatched`.
+The final line reports four matches and two excluded documents only after set validation.
+Missing results after token exhaustion fail that validation.
 An unexpected operation error or failed comparison throws immediately.
-There is no failure accumulation or continuation after a mismatch.
-Cleanup is still attempted for a confirmed create.
+The main workflow does not accumulate failures or continue after a mismatch.
+Cleanup still attempts all confirmed-created keys and reports any cleanup failures afterward.
 
 ### Inspect the new diagnostics
 
 The default walkthrough prints a `DIAGNOSTICS <step>` line after `ensureDatabase`,
-`ensureContainer`, both creates, every read/partial update, upsert, each query page
-and both cleanup deletes. The step label distinguishes repeated operations.
+`ensureContainer`, all six creates, every read/partial update, upsert, each query page
+and every successful cleanup delete. The step label distinguishes repeated operations.
 Existing-fixture mode omits the two provisioning calls and their diagnostics.
 The SDK calls and response variables stay directly visible in `exercise`; only
 the safe output formatting is shared in `diagnosticsSummary`.
 
 ```java
-var updateResponse = client.update(address, key, pojoFields);
+OperationResponse<Void> updateResponse = client.update(address, key, pojoFields);
 OperationDiagnostics updateDiagnostics = updateResponse.diagnostics();
 System.out.println("DIAGNOSTICS partial update from POJO " + diagnosticsSummary(updateDiagnostics));
 ```
@@ -660,11 +681,13 @@ Exit **0** means all executed checks passed. Exit **1** means at least one opera
 comparison, or cleanup failed. An exception or assertion failure stops the workflow's later
 steps, so do not infer those steps ran from the overall command completing.
 
-Each **confirmed successful create** enters its own `try/finally` cleanup scope,
-deleting only that exact partitionKey + sortKey/id on success or failure.
-If the second create fails, only the first document is deleted. If a later operation
-fails, deletion is attempted for both, even if the second document's deletion throws.
-`PASS delete` means both SDK delete calls completed; the sample does not add a separate
+Each **confirmed successful create** appends its key to `createdKeys` inside one
+`try/finally` scope. If the first create fails, nothing is deleted.
+If a seed create or later operation fails, deletion is attempted for every
+earlier confirmed key, never the failed create. The cleanup loop catches only
+runtime failures to finish the remaining deletion attempts, then rethrows the
+first cleanup failure with later ones suppressed; it does not silently ignore errors.
+`PASS delete` means all owned SDK delete calls completed; the sample does not add a separate
 post-delete polling loop.
 If both the workflow and deletion fail, the deletion exception replaces the original
 exception under normal Java `finally` semantics. The client is still closed by
@@ -673,7 +696,8 @@ A conflict or otherwise
 unconfirmed create is never blindly deleted. Ambiguous writes, failed cleanup,
 Ctrl+C, process termination, or machine loss can leave data. On a caught workflow
 failure, the error output includes the selected database/collection, partition key and document keys
-`jackson-baseline` and `jackson-paid`. In the portal/your own tooling inspect only
+(`jackson-baseline`, `jackson-paid`, `jackson-paid-2`, `jackson-paid-3`,
+`jackson-paid-4`, `jackson-new`). In the portal/your own tooling inspect only
 those exact keys and delete documents you confirm belong to that run. If abrupt termination prevents
 that error output, establish ownership from the document's run ID and synthetic
 contents before deleting anything. Do not delete shared resources or delete by prefix.
@@ -739,8 +763,9 @@ diagnostics, not native messages, causes or provider details. Additional cleanup
 failures are reported by count; inspect only the printed run-specific resource and document keys.
 
 Sample assertion messages include the expected/actual synthetic values or the
-missing property's name, never a configured credential. There is no failure counter,
-catch-and-continue loop, or sample-level retry of writes, point reads or queries.
+missing property's name, never a configured credential. There is no failure counter
+or sample-level retry of writes, point reads or queries. Only cleanup continues
+after a failed deletion so the remaining owned keys are also attempted, then rethrows.
 Query pagination only fetches the next page; it does not poll for data.
 Deliberate error probes and full point-read document metadata demonstrations remain
 outside this POJO walkthrough.
